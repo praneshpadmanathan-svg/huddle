@@ -54,7 +54,7 @@ export async function serve({ home, folder, port = 4180, demo = false }) {
       const old = run, from = b.follow ? old : b.again && old.parent ? Run.load(home, usage, old.parent) : null;
       run = new Run({ task: b.again ? old.task : b.task, from, folder: b.follow || b.again ? old.folder : b.folder, options: readOptions(b.options, ready), home, usage, models: Object.fromEntries(ais.map(a => [a.id, a.models || []])) });
       folder = run.folder; past = true; run.on('change', push);
-      const mine = run; mine.go().then(() => { new Set(mine.nodes.map(n => n.ai)).forEach(limits); Run.tidy(home, mine.id); }); push();
+      const mine = run; mine.go().then(() => { new Set(mine.nodes.map(n => n.ai)).forEach(limits); Run.tidy(home, mine.id); }).catch(() => {}); push();
       return { id: run.id };
     },
     'POST /api/connect': async b => { config.connect(b.id, b.on); ais = ais.map(a => config.mark(a)); if (b.on) limits(b.id); push(); return {}; },
@@ -89,7 +89,7 @@ export async function serve({ home, folder, port = 4180, demo = false }) {
   };
 
   const server = http.createServer(async (req, res) => {
-    const host = `127.0.0.1:${server.address().port}`, url = new URL(req.url, `http://${host}`);
+    const host = `127.0.0.1:${server.address().port}`, url = { pathname: req.url.split('?')[0] };
     const send = (code, body, type = 'application/json') => { res.writeHead(code, { 'content-type': type.startsWith('font') ? type : `${type}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'" }); res.end(body); };
     // A web page you visit must not be able to reach this server, whatever name it uses for it.
     if (req.headers.host !== host || (req.headers.origin && req.headers.origin !== `http://${host}`)) return send(403, '{"error":"Not allowed"}');
@@ -112,6 +112,6 @@ export async function serve({ home, folder, port = 4180, demo = false }) {
     server.once('error', e => { if (e.code === 'EADDRINUSE') server.listen(0, '127.0.0.1', ok); else no(e); });
     server.listen(port, '127.0.0.1', ok);
   });
-  check();
+  check().catch(() => {});
   return { url: `http://127.0.0.1:${server.address().port}/#${key}`, key, server, check, updated: fn => { restart = fn; push(); }, stop: done => { run?.stop(); server.close(done); server.closeAllConnections(); } };
 }

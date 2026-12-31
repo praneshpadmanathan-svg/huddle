@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { rulesFor } from './saver.js';
-import { which, start, killTree, quick } from './spawn.js';
+import { which, start, killTree, quick, ended } from './spawn.js';
 
 // The point is to use the person's plans. An API key left in the environment would be billed instead, so it is hidden from these apps.
 const KEYS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'XAI_API_KEY'];
@@ -19,6 +19,7 @@ const toolText = (name, a = {}) => {
   if (a.query || a.pattern) return `Searching for ${short(a.query || a.pattern, 70)}`;
   return `Using ${name}`;
 };
+const yesNo = r => (r.code === null || r.code === -1 ? null : r.code === 0); // null: it didn't answer, so we don't know
 const row = (model, input, cached, output, cost = null) => ({ model, input: input || 0, cached: cached || 0, output: output || 0, cost });
 const pct = u => (u == null ? null : Math.round(u <= 1 ? u * 100 : u));
 const WINDOW = { five_hour: '5-hour limit', seven_day: 'Weekly limit', seven_day_opus: 'Weekly Opus limit', seven_day_sonnet: 'Weekly Sonnet limit', overage: 'Extra usage' };
@@ -37,7 +38,7 @@ export function codexSandbox(win = process.platform === 'win32') {
 
 export const PROVIDERS = {
   claude: {
-    name: 'Claude', app: 'Claude Code', bin: 'claude', pkg: '@anthropic-ai/claude-code', login: ['auth', 'login'], planNote: 'Uses your Claude plan. Needs a paid one',
+    name: 'Claude', app: 'Claude Code', bin: 'claude', pkg: '@anthropic-ai/claude-code', update: 'claude update', login: ['auth', 'login'], planNote: 'Uses your Claude plan. Needs a paid one',
     efforts: ['low', 'medium', 'high', 'max'],
     models: [['haiku', 'fastest and lightest'], ['sonnet', 'everyday work'], ['opus', 'hard problems'], ['fable', 'hardest problems, uses the most']],
     args({ model, effort, access, rules }) {
@@ -68,18 +69,18 @@ export const PROVIDERS = {
         s.done = true;
       }
     },
-    async signedIn(bin) { const r = await quick(bin, ['auth', 'status'], { env: planEnv() }); try { return JSON.parse(r.out).loggedIn; } catch { return null; } },
+    async signedIn(bin) { const r = await quick(bin, ['auth', 'status'], { env: planEnv() }); const m = /"loggedIn"\s*:\s*(true|false)/.exec(r.out); return m ? m[1] === 'true' : null; },
   },
 
   codex: {
-    name: 'ChatGPT', app: 'Codex', bin: 'codex', pkg: '@openai/codex', login: ['login'], planNote: 'Uses your ChatGPT plan, free or paid',
+    name: 'ChatGPT', app: 'Codex', bin: 'codex', pkg: '@openai/codex', update: 'codex update', login: ['login'], planNote: 'Uses your ChatGPT plan, free or paid',
     efforts: ['low', 'medium', 'high', 'xhigh'],
     models: [],
     args({ model, effort, access, rules }) {
       const a = ['exec', '--json', '--skip-git-repo-check', '--sandbox', access === 'read' || access === 'none' ? 'read-only' : 'workspace-write', ...codexSandbox()];
-      if (rules) a.push('--no-subagents', '--web-search', 'disabled', ...EXTRAS.flatMap(f => ['--disable', f]), ...(access === 'none' ? ['--disable', 'shell_tool'] : []), '-c', `model_instructions_file=${rules.replaceAll('\\', '/')}`, '-c', 'skills.bundled.enabled=false', '-c', 'include_permissions_instructions=false');
+      if (rules) a.push('-c', 'agents.enabled=false', '-c', 'web_search=disabled', ...EXTRAS.flatMap(f => ['--disable', f]), ...(access === 'none' ? ['--disable', 'shell_tool'] : []), '-c', `model_instructions_file=${rules.replaceAll('\\', '/')}`, '-c', 'skills.bundled.enabled=false', '-c', 'include_permissions_instructions=false');
       if (model) a.push('--model', model);
-      if (effort) a.push('--effort', effort);
+      if (effort) a.push('-c', `model_reasoning_effort=${effort}`); // --effort is newer than many installed copies
       return [...a, '-'];
     },
     parse(e, s) {
@@ -94,7 +95,7 @@ export const PROVIDERS = {
       if (e.type === 'turn.failed') s.error = e.error?.message || 'The turn failed';
       if (e.type === 'error') s.lastError = e.message;
     },
-    async signedIn(bin) { return (await quick(bin, ['login', 'status'], { env: planEnv() })).code === 0; },
+    async signedIn(bin) { return yesNo(await quick(bin, ['login', 'status'], { env: planEnv() })); },
     async listModels(bin) {
       const r = await quick(bin, ['debug', 'models']);
       try { return JSON.parse(r.out).models.filter(m => m.visibility === 'list').map(m => [m.slug, m.description || '']); } catch { return []; }
@@ -107,12 +108,12 @@ export const PROVIDERS = {
         const end = v => { clearTimeout(t); killTree(child); resolve(v); };
         const t = setTimeout(() => end([]), 12000);
         const send = m => child.stdin.write(JSON.stringify(m) + '\n');
-        child.on('error', () => end([]));
+        child.on('error', () => end([])); ended(child, () => end([]), 1000);
         child.stdout.setEncoding('utf8').on('data', d => {
-          buf += d; let n;
+          buf += d; let n; if (buf.length > 1e6) return end([]);
           while ((n = buf.indexOf('\n')) >= 0) {
-            let m; try { m = JSON.parse(buf.slice(0, n)); } catch { m = {}; }
-            buf = buf.slice(n + 1);
+            let m; try { m = JSON.parse(buf.slice(0, n)); } catch { /* not a reply */ }
+            buf = buf.slice(n + 1); if (!m) continue;
             if (m.id === 1) { send({ method: 'initialized' }); send({ id: 2, method: 'account/rateLimits/read' }); }
             if (m.id === 2) {
               const r = m.result?.rateLimits || {};
@@ -155,21 +156,23 @@ export const PROVIDERS = {
         s.done = true;
       }
     },
-    async signedIn(bin) { return (await quick(bin, ['login', '--status'], { env: planEnv() })).code === 0; },
+    async signedIn(bin) { return yesNo(await quick(bin, ['login', '--status'], { env: planEnv() })); },
     async listModels(bin) { const r = await quick(bin, ['models'], { env: planEnv() }); return r.out.split('\n').map(l => l.trim().split(/\s+/).find(w => /^[a-z]+-[\w.-]*\d[\w.-]*$/i.test(w))).filter(Boolean).map(m => [m, '']); },
   },
 
   grok: {
-    name: 'Grok', app: 'Grok Build', bin: 'grok', pkg: '@xai-official/grok', login: ['login', '--oauth'], planNote: 'Uses your Grok or X plan. Free has a small limit',
+    name: 'Grok', app: 'Grok Build', bin: 'grok', pkg: '@xai-official/grok', update: 'grok update', login: ['login', '--oauth'], planNote: 'Uses your Grok or X plan. Free has a small limit',
     efforts: ['low', 'medium', 'high'],
     models: [['grok-4.6', 'main model'], ['grok-4.5', 'previous model']],
     promptFile: '_huddle/prompt.md',
+    // It would send one more message just to sum up the answer. With the saver, it also leaves out what it borrows from your Claude, Cursor and Codex setups.
+    env: (access, rules) => ({ GROK_TURN_SUMMARY: '0', ...(rules && Object.fromEntries(['CLAUDE', 'CURSOR', 'CODEX'].flatMap(a => ['RULES', 'SKILLS', 'AGENTS', 'MCPS'].map(w => [`GROK_${a}_${w}_ENABLED`, '0'])))) }),
     args({ model, effort, access, rules }) {
       const a = ['--prompt-file', '_huddle/prompt.md', '--output-format', 'streaming-json'], look = access === 'read' || access === 'none';
       if (rules) a.push('--no-subagents', '--no-memory', '--no-plan', '--disable-web-search', '--system-prompt-file', rules);
       if (look) a.push('--tools', access === 'none' ? 'list_dir' : 'read_file,grep,list_dir');
-      else if (rules) a.push('--tools', `read_file,search_replace,write,grep,list_dir${access === 'run' ? ',run_terminal_command' : ''}`);
-      if (!look) a.push('--permission-mode', access === 'run' ? 'bypassPermissions' : 'acceptEdits');
+      else if (rules) a.push('--tools', `read_file,search_replace,write,grep,list_dir${access === 'run' ? ',run_terminal_cmd' : ''}`);
+      if (!look) a.push('--permission-mode', ...(access === 'run' ? ['bypassPermissions'] : ['acceptEdits', '--allow', 'Edit(./**)'])); // on its own, acceptEdits still asks, and nobody is there to answer
       if (process.platform === 'darwin' || (process.platform === 'linux' && which('bwrap'))) a.push('--sandbox', look ? 'read-only' : 'workspace'); // Grok's sandbox is for Mac and Linux
       if (model) a.push('--model', model);
       if (effort) a.push('--reasoning-effort', effort);
@@ -179,12 +182,13 @@ export const PROVIDERS = {
       if (e.type === 'text') { s.text = (s.text || '') + e.data; s.say(s.text.slice(-160)); }
       if (e.type === 'tool_call') s.say(toolText(e.toolName || e.title, e.rawInput || {}));
       if (e.type === 'error') s.error = e.message;
+      if (e.stopReason === 'cancelled') s.error = 'Grok stopped because it wasn\'t allowed to do something';
       if (e.type === 'end' || e.type === 'error') {
         s.usage = Object.entries(e.modelUsage || {}).map(([k, u]) => row(k, (u.inputTokens || 0) + (u.cacheReadInputTokens || 0), u.cacheReadInputTokens, u.outputTokens, u.costUSD ?? null));
         s.done = true;
       }
     },
-    async signedIn(bin) { const r = await quick(bin, ['models'], { env: planEnv() }); return r.code === -1 ? null : !/not authenticated/i.test(r.out + r.err); },
+    async signedIn(bin) { const r = await quick(bin, ['models'], { env: planEnv() }); return yesNo(r) === null ? null : !/not authenticated/i.test(r.out + r.err); },
   },
 
   // OpenCode is the way in to most other models: DeepSeek, Kimi, Qwen, GitHub Copilot, OpenRouter, local ones through Ollama...
@@ -196,7 +200,7 @@ export const PROVIDERS = {
     rulesInPrompt: true,
     env: access => ({ OPENCODE_PERMISSION: JSON.stringify({ edit: access === 'read' || access === 'none' ? 'deny' : 'allow', bash: access === 'run' ? 'allow' : 'deny', external_directory: 'deny' }) }),
     args({ model, effort }) {
-      const a = ['run', '--format', 'json'];
+      const a = ['run', '--format', 'json', '--title', 'Huddle']; // without a title it asks the AI for one
       if (model) a.push('--model', model);
       if (effort) a.push('--variant', effort);
       return a;
@@ -221,7 +225,7 @@ export const PROVIDERS = {
 export const AI_IDS = Object.keys(PROVIDERS);
 // Where Huddle's own installs and the official installers put things, in case this window's PATH is older than they are.
 export const APPS = path.join(process.env.HUDDLE_HOME || path.join(os.homedir(), '.huddle'), 'apps');
-const PLACES = [path.join(APPS, 'node_modules', '.bin'), path.join(os.homedir(), '.local', 'bin'), path.join(os.homedir(), '.grok', 'bin'), process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'agy', 'bin'), process.env.APPDATA && path.join(process.env.APPDATA, 'npm')].filter(Boolean);
+const PLACES = [path.join(APPS, 'node_modules', '.bin'), path.join(os.homedir(), '.local', 'bin'), path.join(os.homedir(), '.grok', 'bin'), path.join(os.homedir(), '.bun', 'bin'), path.join(os.homedir(), '.opencode', 'bin'), ...(process.env.LOCALAPPDATA ? [['agy', 'bin'], ['Programs', 'OpenAI', 'Codex', 'bin'], ['Microsoft', 'WinGet', 'Links']].map(p => path.join(process.env.LOCALAPPDATA, ...p)) : []), process.env.APPDATA && path.join(process.env.APPDATA, 'npm')].filter(Boolean);
 const PRETEND = ['claude', 'codex', 'gemini', 'grok'];
 
 // Any other command-line AI. It gets the prompt as input (or as a file, with {prompt_file}) and prints its answer.
@@ -261,6 +265,7 @@ export const readLimits = async id => (process.env.HUDDLE_FAKE || !PROVIDERS[id]
 
 export const isLimit = m => /rate.?limit|usage limit|limit reached|quota|\b429\b|exhausted|out of credits|too many requests/i.test(m || '');
 export const isModel = m => /\bmodel\b/i.test(m || '') && /not (be )?(found|exist|support|available|valid)|does ?n.t exist|do(es)? not (exist|have access)|unknown|invalid|unsupported|unrecognized|no access|may not exist/i.test(m);
+const isOld = m => /unexpected argument|unknown (option|argument|flag)|unrecognized (option|argument|flag)|flag provided but not defined/i.test(m || '');
 export const isLogin = m => /not (signed|logged) in|isn't signed in|authenticat|log ?in\b|api key|auth method|unauthorized|\b401\b/i.test(m || '');
 
 // Runs one AI once. Resolves to { ok, text, error, usage } and never throws.
@@ -281,18 +286,22 @@ export function runAI({ ai, model, effort, access, saver = true, prompt, cwd, on
         if (p.rulesInPrompt || p.custom) prompt = `${rulesFor(access)}\n${prompt}`;
       }
       if (p.promptFile) { fs.mkdirSync(path.join(cwd, '_huddle'), { recursive: true }); fs.writeFileSync(path.join(cwd, p.promptFile), prompt); }
-      child = start(bin, p.args({ model, effort, access, rules }), { cwd, input: p.promptFile ? '' : p.input ? p.input(prompt) : prompt, env: { ...(p.custom || p.keys ? process.env : planEnv()), ...p.env?.(access), ...(process.env.HUDDLE_FAKE && { HUDDLE_FAKE_AI: ai }) } });
+      child = start(bin, p.args({ model, effort, access, rules }), { cwd, input: p.promptFile ? '' : p.input ? p.input(prompt) : prompt, env: { ...(p.custom || p.keys ? process.env : planEnv()), ...p.env?.(access, rules), ...(process.env.HUDDLE_FAKE && { HUDDLE_FAKE_AI: ai }) } });
     } catch (e) { return finish({ ok: false, error: e.message, usage: [] }); }
     signal?.addEventListener('abort', stop);
     const line = l => { if (p.plain) { l = l.replace(/\x1b\[[0-9;]*[A-Za-z]/g, ''); s.text = (s.text + l + '\n').slice(-60000); if (l.trim()) s.say(l); s.done = true; return; } l = l.trim(); if (l[0] !== '{') { if (l) errText = (errText + '\n' + l).slice(-2000); return; } let e; try { e = JSON.parse(l); } catch { return; } try { p.parse(e, s); } catch { /* an event shape we don't know */ } };
-    child.stdout.setEncoding('utf8').on('data', d => { buf += d; const parts = buf.split('\n'); buf = parts.pop(); parts.forEach(line); });
+    child.stdout.setEncoding('utf8').on('data', d => {
+      const parts = d.split('\n'); parts[0] = buf + parts[0]; buf = parts.pop(); parts.forEach(line);
+      if (buf.length > 5e7) buf = ''; // no real line is this long
+    });
     child.stderr.setEncoding('utf8').on('data', d => { errText = (errText + d).slice(-2000); });
     child.on('error', e => finish({ ok: false, error: e.message, usage: s.usage }));
-    child.on('close', code => {
+    ended(child, code => {
+      if (finished) return;
       if (buf) line(buf);
       const stopped = !!signal?.aborted;
       let error = stopped ? 'Stopped' : timedOut ? 'Took too long and was stopped' : s.error;
-      if (!error && (code !== 0 || !s.done)) error = s.lastError || errText.trim().split('\n').slice(-3).join(' ') || `${p.app} closed early (code ${code})`;
+      if (!error && (code !== 0 || !s.done)) error = isOld(errText) ? `Your ${p.app} doesn't know an option Huddle needs, so it is probably too old. Update it${p.update ? ` by running: ${p.update}` : ''}` : s.lastError || errText.trim().split('\n').slice(-3).join(' ') || `${p.app} closed early (code ${code})`;
       finish({ ok: !error, text: (s.text || '').trim(), error: error && short(error, 400), usage: s.usage, stopped });
     });
   });

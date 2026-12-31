@@ -61,16 +61,23 @@ export function killTree(child) {
   setTimeout(() => { if (child.exitCode === null && !child.signalCode) send('SIGKILL'); }, 3000).unref();
 }
 
-// Runs a short command and returns its output. Never throws.
+// Calls `done` once the app has closed. Something it left running in the background can hold its output open for ever, so that isn't waited for.
+export function ended(child, done, wait = 3000) {
+  child.on('close', done);
+  child.on('exit', code => setTimeout(() => { child.stdout.destroy(); child.stderr.destroy(); done(code); }, wait).unref());
+}
+
+const MOST = 2e7; // No real answer is longer than this, and text that grows without end would crash Huddle.
+// Runs a short command and returns its output. Never throws. The code is null when it took too long.
 export function quick(bin, args, { timeout = 15000, cwd, env, input = '' } = {}) {
   return new Promise(resolve => {
-    let out = '', err = '', child;
+    let out = '', err = '', child, late = false;
     try { child = start(bin, args, { cwd, env, input }); }
     catch (e) { return resolve({ code: -1, out: '', err: e.message }); }
-    const timer = setTimeout(() => killTree(child), timeout);
-    child.stdout.setEncoding('utf8').on('data', d => { out += d; });
-    child.stderr.setEncoding('utf8').on('data', d => { err += d; });
+    const timer = setTimeout(() => { late = true; killTree(child); }, timeout);
+    child.stdout.setEncoding('utf8').on('data', d => { if (out.length < MOST) out += d; });
+    child.stderr.setEncoding('utf8').on('data', d => { if (err.length < MOST) err += d; });
     child.on('error', e => { clearTimeout(timer); resolve({ code: -1, out, err: e.message }); });
-    child.on('close', code => { clearTimeout(timer); resolve({ code, out, err }); });
+    ended(child, code => { clearTimeout(timer); resolve({ code: late ? null : code, out, err }); }, 1000);
   });
 }
