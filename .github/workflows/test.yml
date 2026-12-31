@@ -32,7 +32,7 @@ jobs:
   # Does what a person on Windows does: opens the downloaded file, closes Huddle, and opens it again without downloading.
   windows-start:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     if: github.event_name == 'push'
     env:
       HUDDLE_SOURCE: github:${{ github.repository }}#${{ github.sha }}

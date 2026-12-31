@@ -5,7 +5,8 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Config } from './config.js';
-import { AI_IDS, checkOne, readLimits } from './providers.js';
+import { describe, log } from './log.js';
+import { AI_IDS, PROVIDERS, checkOne, readLimits } from './providers.js';
 import { Run, readOptions } from './engine.js';
 import { install, login } from './setup.js';
 import { Usage } from './usage.js';
@@ -23,7 +24,7 @@ export function readKey(home) {
   const k = crypto.randomBytes(24).toString('hex'); fs.writeFileSync(f, k, { mode: 0o600 }); return k;
 }
 
-export async function serve({ home, folder, port = 4180, demo = false }) {
+export async function serve({ home, folder, port = 4180, demo = false, version = '', quit = null }) {
   const config = new Config(home);
   const key = readKey(home), usage = new Usage(home), listeners = new Set(), watching = {};
   let ais = AI_IDS.map(id => ({ id, checking: true })), run = demo ? null : Run.last(home, usage), queued = false, past = Run.ids(home).length > 0, restart = null; const boot = crypto.randomUUID(); const setup = {};
@@ -31,12 +32,16 @@ export async function serve({ home, folder, port = 4180, demo = false }) {
   const snapshot = () => JSON.stringify({ demo, folder, past, boot, update: !!restart, ais: ais.map(a => ({ ...a, ...setup[a.id] })), run: run?.view() || null, usage: usage.summary(run?.id) });
   const push = () => { if (queued) return; queued = true; setTimeout(() => { queued = false; const s = `data: ${snapshot()}\n\n`; for (const r of listeners) r.write(s); }, 200); };
   const limits = id => readLimits(id).then(l => { l.forEach(x => usage.setLimit(id, x)); push(); }).catch(() => {});
-  const check = async () => { ais = (await Promise.all(AI_IDS.map(checkOne))).map(a => config.mark(a)); push(); ais.filter(a => a.connected).forEach(a => limits(a.id)); return ais; };
+  // One AI app that can't be checked must not hide the others.
+  const looked = id => checkOne(id).catch(e => { log(`checking ${id} failed: ${describe(e)}`); const p = PROVIDERS[id]; return { id, name: p.name, app: p.app, installed: false, signedIn: false, models: p.models, efforts: p.efforts, about: p.about, setsUp: !!(p.pkg || p.script) }; });
+  const check = async () => { ais = (await Promise.all(AI_IDS.map(looked))).map(a => config.mark(a)); push(); ais.filter(a => a.connected).forEach(a => limits(a.id)); return ais; };
   run?.on('change', () => push());
   const active = () => run && !run.state.ended;
 
   const api = {
-    'POST /api/ping': async () => ({ huddle: true }),
+    'POST /api/ping': async () => ({ huddle: true, version }),
+    // A newer Huddle asks this one to make room.
+    'POST /api/quit': async () => { if (!quit) throw new Error('This Huddle can\'t be closed from here.'); if (active()) throw new Error('Wait for the task to finish first.'); setTimeout(quit, 100); return {}; },
     'POST /api/clear': async () => { if (active()) throw new Error('Stop the task first.'); if (run) { run.cleared = true; run.keep(); } run = null; push(); return {}; },
     'POST /api/update': async () => { if (!restart) throw new Error('Huddle is up to date.'); if (active()) throw new Error('Wait for the task to finish first.'); setTimeout(restart, 200); return {}; },
     'POST /api/history': async () => Run.history(home),
@@ -54,7 +59,7 @@ export async function serve({ home, folder, port = 4180, demo = false }) {
       const old = run, from = b.follow ? old : b.again && old.parent ? Run.load(home, usage, old.parent) : null;
       run = new Run({ task: b.again ? old.task : b.task, from, folder: b.follow || b.again ? old.folder : b.folder, options: readOptions(b.options, ready), home, usage, models: Object.fromEntries(ais.map(a => [a.id, a.models || []])) });
       folder = run.folder; past = true; run.on('change', push);
-      const mine = run; mine.go().then(() => { new Set(mine.nodes.map(n => n.ai)).forEach(limits); Run.tidy(home, mine.id); }); push();
+      const mine = run; mine.go().then(() => { new Set(mine.nodes.map(n => n.ai)).forEach(limits); Run.tidy(home, mine.id); }).catch(e => { log(`after a task: ${describe(e)}`); push(); }); push();
       return { id: run.id };
     },
     'POST /api/connect': async b => { config.connect(b.id, b.on); ais = ais.map(a => config.mark(a)); if (b.on) limits(b.id); push(); return {}; },
@@ -108,10 +113,10 @@ export async function serve({ home, folder, port = 4180, demo = false }) {
       send(200, JSON.stringify(await fn(body ? JSON.parse(body) : {})));
     } catch (e) { send(400, JSON.stringify({ error: e.message })); }
   });
-  await new Promise((ok, no) => {
-    server.once('error', e => { if (e.code === 'EADDRINUSE') server.listen(0, '127.0.0.1', ok); else no(e); });
-    server.listen(port, '127.0.0.1', ok);
-  });
-  check();
+  // Another app may use the port, and Windows sometimes keeps a range of ports for itself (EACCES). Then any free one will do.
+  const listen = n => new Promise((ok, no) => { server.once('error', no); server.listen(n, '127.0.0.1', () => { server.off('error', no); ok(); }); });
+  await listen(port).catch(e => { if (!['EADDRINUSE', 'EACCES'].includes(e.code)) throw e; log(`port ${port} can't be used (${e.code}), using another one`); return listen(0); });
+  server.on('error', e => log(`server: ${describe(e)}`));
+  check().catch(e => log(`checking the AIs failed: ${describe(e)}`));
   return { url: `http://127.0.0.1:${server.address().port}/#${key}`, key, server, check, updated: fn => { restart = fn; push(); }, stop: done => { run?.stop(); server.close(done); server.closeAllConnections(); } };
 }
