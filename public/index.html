@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Huddle</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><h1>Huddle</h1><p id="demo" hidden>Demo. No real AI is used and the numbers are made up.</p><p id="offline" hidden>Huddle was closed. Start it again in your terminal.</p></header>
+<main>
+  <form id="ask">
+    <label for="task">What should they do?</label>
+    <textarea id="task" rows="5" placeholder="Build a study timer web page with a start and pause button"></textarea>
+    <label for="folder">Project folder</label>
+    <div class="line"><input id="folder" autocomplete="off" spellcheck="false"><button type="button" id="browse">Browse</button></div>
+    <fieldset id="modes"><legend>How many AIs</legend>
+      <label><input type="radio" name="mode" value="auto" checked><b>Auto</b><span>It decides, and adds more if needed</span></label>
+      <label><input type="radio" name="mode" value="solo"><b>Just one</b><span>One AI does the whole thing</span></label>
+      <label><input type="radio" name="mode" value="team"><b>My team</b><span>Everyone you pick works on it together</span></label>
+    </fieldset>
+    <div id="team"></div>
+    <button type="button" id="connect">Connect an AI</button>
+    <div id="extras">
+      <label class="line" id="maxrow">Most helpers it may use <input id="max" type="number" min="1" max="16" value="6"></label>
+      <label class="line" id="leadrow">Who plans and checks <select id="lead"></select></label>
+      <label class="line">What they may do <select id="access"><option value="edit">Edit files</option><option value="run">Edit files and run commands</option></select></label>
+      <p id="warn" hidden>They can run commands on your computer without asking you first. Use this only with projects you trust.</p>
+    </div>
+    <p id="problem" role="alert"></p>
+    <button id="go">Start</button>
+  </form>
+  <div id="side">
+    <section id="usage" aria-label="Usage"></section>
+    <section id="run"></section>
+  </div>
+</main>
+<dialog id="box"></dialog>
+<script src="app.js"></script>
+</body>
+</html>

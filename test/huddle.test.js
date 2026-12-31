@@ -1,0 +1,187 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+process.env.HUDDLE_FAKE = path.join(ROOT, 'demo', 'pretend-ai.js');
+process.env.HUDDLE_FAKE_SPEED = '0.03';
+const { Run, readOptions } = await import('../src/engine.js');
+const { Workspace } = await import('../src/workspace.js');
+const { Usage } = await import('../src/usage.js');
+const { PROVIDERS, isLimit, isLogin } = await import('../src/providers.js');
+const { readJson } = await import('../src/prompts.js');
+const { Config } = await import('../src/config.js');
+const { serve } = await import('../src/server.js');
+
+const FOUR = ['claude', 'codex', 'gemini', 'grok'];
+const temp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'huddle test ')));
+function make(options, task = 'Build a study timer') {
+  const home = temp(), folder = path.join(home, 'project'); fs.mkdirSync(folder);
+  fs.writeFileSync(path.join(folder, 'README.md'), '# My project\n'); fs.writeFileSync(path.join(folder, '.env'), 'SECRET=1');
+  return { folder, home, run: new Run({ task, folder, home, usage: new Usage(home), options: readOptions(options, FOUR) }) };
+}
+const works = run => run.nodes.filter(n => n.kind === 'work');
+
+test('auto: plans, works together, then adds a helper', async () => {
+  const { run, folder, home } = make({ mode: 'auto' });
+  await run.go();
+  assert.equal(run.state.status, 'ready', run.state.error);
+  assert.equal(works(run).length, 5);
+  assert.equal(works(run).filter(n => n.round === 2).length, 1);
+  assert.ok(run.notes.length >= 2, 'notes were shared');
+  assert.deepEqual(fs.readdirSync(folder).sort(), ['.env', 'README.md'], 'project untouched before Apply');
+  assert.ok(!fs.existsSync(path.join(run.ws.main, '.env')), 'secrets are not copied');
+  assert.ok((await run.apply()).ok);
+  assert.deepEqual(fs.readdirSync(folder).sort(), ['.env', 'README.md', 'index.html', 'style.css', 'test.html', 'timer.js']);
+  assert.ok((await run.undo()).ok);
+  assert.deepEqual(fs.readdirSync(folder).sort(), ['.env', 'README.md']);
+  const u = new Usage(home).summary(run.id);
+  assert.deepEqual(Object.keys(u.run).sort(), ['claude', 'codex', 'gemini', 'grok']);
+  assert.ok(u.run.claude.cost > 0); assert.equal(u.run.codex.cost, null);
+});
+
+test('auto: uses just one for a small task', async () => {
+  const { run } = make({ mode: 'auto' }, 'Add one line to the readme');
+  await run.go();
+  assert.equal(works(run).length, 1);
+  assert.ok(!run.nodes.some(n => n.kind === 'check'));
+});
+
+test('solo: one AI, no planning', async () => {
+  const { run } = make({ mode: 'solo', solo: 'gemini' });
+  await run.go();
+  assert.deepEqual(run.nodes.map(n => n.ai), ['gemini']);
+  assert.equal(run.state.status, 'ready');
+});
+
+test('team: every seat works, with the chosen model', async () => {
+  const { run } = make({ mode: 'team', ais: { claude: { count: 3, model: 'opus' }, codex: { count: 2 }, gemini: { on: false } } });
+  await run.go();
+  const who = new Set(works(run).map(n => n.who));
+  for (const s of ['Claude 1', 'Claude 2', 'Claude 3', 'ChatGPT 1', 'ChatGPT 2', 'Grok']) assert.ok(who.has(s), `${s} worked`);
+  assert.ok(works(run).filter(n => n.ai === 'claude').every(n => n.model === 'opus'));
+  assert.ok(!works(run).some(n => n.ai === 'gemini'));
+});
+
+test('helpers really run at the same time', async () => {
+  const { run } = make({ mode: 'team' });
+  await run.go();
+  const first = works(run).filter(n => n.round === 1);
+  assert.equal(first.length, 4);
+  assert.ok(Math.max(...first.map(n => n.started)) < Math.min(...first.map(n => n.ended)));
+});
+
+test('another AI takes over at a usage limit', async () => {
+  process.env.HUDDLE_FAKE_LIMIT = 'claude';
+  try {
+    const { run } = make({ mode: 'auto' });
+    await run.go();
+    assert.equal(run.state.status, 'ready', run.state.error);
+    assert.ok(run.out.claude); assert.ok(works(run).every(n => n.ai !== 'claude'));
+  } finally { delete process.env.HUDDLE_FAKE_LIMIT; }
+});
+
+test('all AIs out of usage fails with the reason', async () => {
+  process.env.HUDDLE_FAKE_LIMIT = 'claude,codex,gemini,grok';
+  try { const { run } = make({}); await run.go(); assert.equal(run.state.status, 'failed'); assert.match(run.state.error, /usage limit/); }
+  finally { delete process.env.HUDDLE_FAKE_LIMIT; }
+});
+
+test('stop ends the run and the helpers', async () => {
+  process.env.HUDDLE_FAKE_SPEED = '1';
+  try {
+    const { run } = make({ mode: 'solo', solo: 'claude' }); const t = Date.now();
+    run.on('change', () => { if (run.nodes[0]?.says.length) run.stop(); });
+    await run.go();
+    assert.equal(run.state.status, 'stopped'); assert.ok(Date.now() - t < 4500);
+  } finally { process.env.HUDDLE_FAKE_SPEED = '0.03'; }
+});
+
+test('clashing edits are combined, and a failed fix leaves the result clean', async () => {
+  const home = temp(), folder = path.join(home, 'p'); fs.mkdirSync(folder); fs.writeFileSync(path.join(folder, 'a.txt'), 'one\n');
+  const ws = new Workspace(folder, path.join(home, 'w')); await ws.create();
+  const [a, b, c] = [await ws.branch('a'), await ws.branch('b'), await ws.branch('c')];
+  fs.writeFileSync(path.join(a, 'a.txt'), 'from a\n'); fs.writeFileSync(path.join(b, 'a.txt'), 'from b\n'); fs.writeFileSync(path.join(c, 'a.txt'), 'from c\n');
+  assert.equal((await ws.join(a, 'a', assert.fail)).conflict, false);
+  assert.equal((await ws.join(b, 'b', async files => { assert.deepEqual(files, ['a.txt']); fs.writeFileSync(path.join(ws.main, 'a.txt'), 'both\n'); })).conflict, true);
+  await assert.rejects(ws.join(c, 'c', async () => {}), /clashing edits/);
+  assert.equal(fs.readFileSync(path.join(ws.main, 'a.txt'), 'utf8'), 'both\n');
+});
+
+test('Apply never overwrites your own edits or leaves the folder', async () => {
+  const home = temp(), folder = path.join(home, 'p'), away = path.join(home, 'away'); fs.mkdirSync(folder); fs.mkdirSync(away);
+  fs.writeFileSync(path.join(folder, 'a.txt'), 'one\r\n'); fs.writeFileSync(path.join(folder, 'gone.txt'), 'x');
+  const ws = new Workspace(folder, path.join(home, 'w')); await ws.create();
+  const d = await ws.branch('a');
+  fs.writeFileSync(path.join(d, 'a.txt'), 'two\r\n'); fs.unlinkSync(path.join(d, 'gone.txt')); fs.mkdirSync(path.join(d, 'out')); fs.writeFileSync(path.join(d, 'out', 'x.txt'), 'x');
+  await ws.join(d, 'a', assert.fail);
+  fs.writeFileSync(path.join(folder, 'a.txt'), 'mine\r\n');
+  assert.deepEqual((await ws.apply()).clash, ['a.txt']);
+  assert.equal(fs.readFileSync(path.join(folder, 'a.txt'), 'utf8'), 'mine\r\n'); assert.ok(fs.existsSync(path.join(folder, 'gone.txt')));
+  fs.writeFileSync(path.join(folder, 'a.txt'), 'one\r\n');
+  if (process.platform !== 'win32') fs.symlinkSync(away, path.join(folder, 'out'));
+  const r = await ws.apply(); assert.ok(r.ok);
+  assert.equal(fs.readFileSync(path.join(folder, 'a.txt'), 'utf8'), 'two\r\n', 'Windows line endings kept');
+  assert.ok(!fs.existsSync(path.join(folder, 'gone.txt'))); assert.deepEqual(fs.readdirSync(away), []);
+});
+
+test('works in a folder that is already a git repo, without touching its history', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { run, folder } = make({ mode: 'solo', solo: 'codex' });
+  execFileSync('git', ['init', '-q'], { cwd: folder });
+  await run.go(); assert.equal(run.state.status, 'ready', run.state.error); await run.apply();
+  assert.equal(execFileSync('git', ['worktree', 'list'], { cwd: folder, encoding: 'utf8' }).trim().split('\n').length, 1);
+});
+
+test('settings are checked', () => {
+  assert.throws(() => readOptions({ ais: { claude: { model: 'x & calc' } } }, FOUR), /valid model/);
+  assert.throws(() => readOptions({}, []), /at least one AI/);
+  assert.equal(readOptions({ maxHelpers: 999 }, FOUR).maxHelpers, 16);
+  assert.ok(!PROVIDERS.claude.args({ access: 'edit' }).join(' ').includes('Bash'));
+  assert.throws(() => new Run({ task: 'x', folder: os.homedir(), options: readOptions({}, FOUR), home: temp() }), /home folder/);
+});
+
+test('reads plans and errors out of messy replies', () => {
+  assert.equal(readJson('Sure {not json} ```json\n{"tasks":[{"a":"}"}],"n":{"tasks":1}}\n``` ok', 'tasks').tasks.length, 1);
+  assert.equal(readJson('nothing', 'tasks'), null);
+  assert.ok(isLimit('Error 429: Too Many Requests')); assert.ok(isLogin('Not logged in')); assert.ok(!isLimit('File not found'));
+});
+
+test('the dashboard refuses other sites and missing keys', async () => {
+  const home = temp(), s = await serve({ home, folder: home, port: 0 });
+  const port = s.server.address().port;
+  const ask = headers => new Promise(r => { const q = http.request({ host: '127.0.0.1', port, path: '/api/stop', method: 'POST', headers }, x => { x.resume(); r(x.statusCode); }); q.end(); });
+  assert.equal(await ask({}), 401);
+  assert.equal(await ask({ 'x-huddle-key': s.key }), 200);
+  assert.equal(await ask({ 'x-huddle-key': s.key, host: 'evil.test' }), 403);
+  assert.equal(await ask({ 'x-huddle-key': s.key, origin: 'https://evil.test' }), 403);
+  s.stop();
+});
+
+test('works with however many AIs are connected: one, two or six', async () => {
+  const home = temp(), script = path.join(home, 'my ai.mjs'), c = new Config(home);
+  fs.writeFileSync(script, "import fs from 'node:fs'; const p = fs.readFileSync(process.argv[2] || 0, 'utf8'); fs.writeFileSync(`made-${process.pid}.txt`, 'hi'); console.log('Read ' + p.length + ' characters');");
+  const extra = [c.add({ name: 'My model', command: `"${script}"` }), c.add({ name: 'Local one', command: `"${script}" {prompt_file}` })];
+  try {
+    assert.deepEqual(new Set(extra), new Set(['my-my-model', 'my-local-one']));
+    for (const ready of [['gemini'], ['codex', 'grok'], ['claude', 'codex', 'gemini', 'grok', ...extra]]) {
+      const { run } = make({ mode: 'team' }); run.o = readOptions({ mode: 'team' }, ready);
+      await run.go();
+      assert.equal(run.state.status, 'ready', run.state.error);
+      assert.deepEqual([...new Set(works(run).map(n => n.ai))].sort(), [...ready].sort());
+      assert.ok(works(run).every(n => n.status === 'done'));
+    }
+    assert.throws(() => c.add({ name: 'My model', command: 'x' }), /already/);
+  } finally { extra.forEach(id => c.remove(id)); }
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, 'ais.json'))).custom, []);
+});
+
+test('OpenCode output is read, step by step', () => {
+  const s = { usage: [], say() {}, model: 'x/y' };
+  for (const e of [{ type: 'text', part: { text: 'hi' } }, ...[1, 2].map(() => ({ type: 'step_finish', part: { tokens: { input: 10, output: 5, reasoning: 1, cache: { read: 20, write: 0 } }, cost: 0.01 } }))]) PROVIDERS.opencode.parse(e, s);
+  assert.deepEqual(s.usage[0], { model: 'x/y', input: 60, cached: 40, output: 12, cost: 0.02 }); assert.ok(s.done);
+});

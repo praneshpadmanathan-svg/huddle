@@ -1,0 +1,262 @@
+// One adapter per AI: how to find it, start it, read its output and read its usage.
+// To add another AI, add an entry here with the same fields.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { which, start, killTree, quick } from './spawn.js';
+
+const short = (s, n = 110) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+const base = p => String(p || '').split(/[\\/]/).slice(-2).join('/');
+const toolText = (name, a = {}) => {
+  const file = a.file_path || a.path || a.absolute_path || a.target_file || a.notebook_path;
+  if (file) return `${/write|edit|replace|create/i.test(name) ? 'Editing' : 'Reading'} ${base(file)}`;
+  if (a.command) return `Running ${short(a.command, 80)}`;
+  if (a.query || a.pattern) return `Searching for ${short(a.query || a.pattern, 70)}`;
+  return `Using ${name}`;
+};
+const row = (model, input, cached, output, cost = null) => ({ model, input: input || 0, cached: cached || 0, output: output || 0, cost });
+const pct = u => (u == null ? null : Math.round(u <= 1 ? u * 100 : u));
+const WINDOW = { five_hour: '5-hour limit', seven_day: 'Weekly limit', seven_day_opus: 'Weekly Opus limit', seven_day_sonnet: 'Weekly Sonnet limit', overage: 'Extra usage' };
+
+export const PROVIDERS = {
+  claude: {
+    name: 'Claude', app: 'Claude Code', bin: 'claude', pkg: '@anthropic-ai/claude-code', login: 'claude',
+    efforts: ['low', 'medium', 'high', 'max'],
+    models: [['haiku', 'fastest and lightest'], ['sonnet', 'everyday work'], ['opus', 'hard problems'], ['fable', 'hardest problems, uses the most']],
+    args({ model, effort, access }) {
+      const a = ['-p', '--output-format', 'stream-json', '--verbose'];
+      if (access === 'read') a.push('--tools', 'Read,Glob,Grep');
+      else a.push('--permission-mode', 'acceptEdits', '--allowedTools', access === 'run' ? 'WebSearch,WebFetch,Bash,PowerShell' : 'WebSearch,WebFetch');
+      if (model) a.push('--model', model);
+      if (effort) a.push('--effort', effort);
+      return a;
+    },
+    parse(e, s) {
+      if (e.type === 'assistant') for (const c of e.message?.content || []) {
+        if (c.type === 'text' && c.text.trim()) { s.text = c.text; s.say(c.text); }
+        if (c.type === 'tool_use') s.say(toolText(c.name, c.input));
+      }
+      if (e.type === 'rate_limit_event' && e.rate_limit_info) {
+        const r = e.rate_limit_info;
+        s.limit({ label: WINDOW[r.rateLimitType] || 'Plan limit', percent: r.status === 'rejected' ? 100 : pct(r.utilization), resetsAt: r.resetsAt || null });
+      }
+      if (e.type === 'result') {
+        if (e.result) s.text = e.result;
+        if (e.is_error) s.error = e.result || e.errors?.join('; ') || e.subtype;
+        const m = Object.entries(e.modelUsage || {});
+        s.usage = m.map(([k, u]) => row(k, u.inputTokens + (u.cacheReadInputTokens || 0) + (u.cacheCreationInputTokens || 0), u.cacheReadInputTokens, u.outputTokens, u.costUSD ?? null));
+        s.done = true;
+      }
+    },
+    async signedIn(bin) { const r = await quick(bin, ['auth', 'status']); try { return JSON.parse(r.out).loggedIn; } catch { return null; } },
+  },
+
+  codex: {
+    name: 'ChatGPT', app: 'Codex', bin: 'codex', pkg: '@openai/codex', login: 'codex login',
+    efforts: ['low', 'medium', 'high', 'xhigh'],
+    models: [],
+    args({ model, effort, access }) {
+      const a = ['exec', '--json', '--skip-git-repo-check', '--sandbox', access === 'read' ? 'read-only' : 'workspace-write'];
+      if (model) a.push('--model', model);
+      if (effort) a.push('--effort', effort);
+      return [...a, '-'];
+    },
+    parse(e, s) {
+      const i = e.item || {};
+      if (e.type === 'item.started' && i.type === 'command_execution') s.say(`Running ${short(i.command, 80)}`);
+      if (e.type === 'item.completed') {
+        if (i.type === 'agent_message') { s.text = i.text; s.say(i.text); }
+        if (i.type === 'file_change') s.say(`Editing ${(i.changes || []).map(c => base(c.path)).join(', ')}`);
+        if (i.type === 'web_search') s.say(`Searching for ${short(i.query, 70)}`);
+      }
+      if (e.type === 'turn.completed') { const u = e.usage || {}; s.usage = [row(s.model || 'default', u.input_tokens, u.cached_input_tokens, u.output_tokens)]; s.done = true; }
+      if (e.type === 'turn.failed') s.error = e.error?.message || 'The turn failed';
+      if (e.type === 'error') s.lastError = e.message;
+    },
+    async signedIn(bin) { return (await quick(bin, ['login', 'status'])).code === 0; },
+    async listModels(bin) {
+      const r = await quick(bin, ['debug', 'models']);
+      try { return JSON.parse(r.out).models.filter(m => m.visibility === 'list').map(m => [m.slug, m.description || '']); } catch { return []; }
+    },
+    // Codex answers this over its local app server.
+    limits(bin) {
+      return new Promise(resolve => {
+        let child, buf = '';
+        try { child = start(bin, ['app-server']); } catch { return resolve([]); }
+        const end = v => { clearTimeout(t); killTree(child); resolve(v); };
+        const t = setTimeout(() => end([]), 12000);
+        const send = m => child.stdin.write(JSON.stringify(m) + '\n');
+        child.on('error', () => end([]));
+        child.stdout.setEncoding('utf8').on('data', d => {
+          buf += d; let n;
+          while ((n = buf.indexOf('\n')) >= 0) {
+            let m; try { m = JSON.parse(buf.slice(0, n)); } catch { m = {}; }
+            buf = buf.slice(n + 1);
+            if (m.id === 1) { send({ method: 'initialized' }); send({ id: 2, method: 'account/rateLimits/read' }); }
+            if (m.id === 2) {
+              const r = m.result?.rateLimits || {};
+              end([r.primary, r.secondary].filter(Boolean).map(w => ({
+                label: w.windowDurationMins >= 10080 ? 'Weekly limit' : w.windowDurationMins ? `${Math.round(w.windowDurationMins / 60)}-hour limit` : 'Plan limit',
+                percent: w.usedPercent, resetsAt: w.resetsAt || null,
+              })));
+            }
+          }
+        });
+        send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'huddle', version: '0.1.0' } } });
+      });
+    },
+  },
+
+  gemini: {
+    name: 'Gemini', app: 'Gemini CLI', bin: 'gemini', pkg: '@google/gemini-cli', login: 'gemini',
+    efforts: [],
+    models: [['gemini-2.5-pro', 'harder work'], ['gemini-3.5-flash', 'fast everyday work'], ['gemini-3.1-flash-lite', 'lightest']],
+    args({ model, access }) {
+      const a = ['--output-format', 'stream-json', '--skip-trust', '--approval-mode', { read: 'plan', edit: 'auto_edit', run: 'yolo' }[access]];
+      if (model) a.push('--model', model);
+      return a;
+    },
+    parse(e, s) {
+      if (e.type === 'message' && e.role === 'assistant') { s.text = e.delta ? (s.text || '') + e.content : e.content; s.say(s.text.slice(-160)); }
+      if (e.type === 'tool_use') s.say(toolText(e.tool_name, e.parameters));
+      if (e.type === 'error') s.lastError = e.message;
+      if (e.type === 'result') {
+        if (e.status === 'error') s.error = e.error?.message || 'Gemini stopped with an error';
+        s.usage = Object.entries(e.stats?.models || {}).map(([k, u]) => row(k, u.input_tokens, u.cached, u.output_tokens));
+        s.done = true;
+      }
+    },
+    async signedIn() {
+      const e = process.env, d = path.join(os.homedir(), '.gemini');
+      if (e.GEMINI_API_KEY || e.GOOGLE_API_KEY || e.GOOGLE_GENAI_USE_VERTEXAI) return true;
+      if (fs.existsSync(path.join(d, 'oauth_creds.json'))) return true;
+      try { return /"selectedType"/.test(fs.readFileSync(path.join(d, 'settings.json'), 'utf8')) ? null : false; } catch { return false; }
+    },
+  },
+
+  grok: {
+    name: 'Grok', app: 'Grok Build', bin: 'grok', pkg: '@xai-official/grok', login: 'grok login',
+    efforts: ['low', 'medium', 'high'],
+    models: [['grok-4.6', 'main model'], ['grok-4.5', 'previous model']],
+    promptFile: '_huddle/prompt.md',
+    args({ model, effort, access }) {
+      const a = ['--prompt-file', '_huddle/prompt.md', '--output-format', 'streaming-json'];
+      if (access === 'read') a.push('--tools', 'read_file,grep,list_dir');
+      else a.push('--permission-mode', access === 'run' ? 'bypassPermissions' : 'acceptEdits');
+      if (process.platform !== 'win32') a.push('--sandbox', access === 'read' ? 'read-only' : 'workspace'); // Grok's sandbox is for Mac and Linux
+      if (model) a.push('--model', model);
+      if (effort) a.push('--reasoning-effort', effort);
+      return a;
+    },
+    parse(e, s) {
+      if (e.type === 'text') { s.text = (s.text || '') + e.data; s.say(s.text.slice(-160)); }
+      if (e.type === 'tool_call') s.say(toolText(e.toolName || e.title, e.rawInput || {}));
+      if (e.type === 'error') s.error = e.message;
+      if (e.type === 'end' || e.type === 'error') {
+        s.usage = Object.entries(e.modelUsage || {}).map(([k, u]) => row(k, (u.inputTokens || 0) + (u.cacheReadInputTokens || 0), u.cacheReadInputTokens, u.outputTokens, u.costUSD ?? null));
+        s.done = true;
+      }
+    },
+    async signedIn(bin) { const r = await quick(bin, ['models']); return r.code === -1 ? null : !/not authenticated/i.test(r.out + r.err); },
+  },
+
+  // OpenCode is the way in to most other models: DeepSeek, Kimi, Qwen, GitHub Copilot, OpenRouter, local ones through Ollama...
+  opencode: {
+    name: 'OpenCode', app: 'OpenCode', bin: 'opencode', pkg: 'opencode-ai', login: 'opencode auth login', optIn: true,
+    about: 'Brings in most other models: DeepSeek, Kimi, Qwen, Copilot, OpenRouter, or ones running on your own computer.',
+    efforts: ['low', 'medium', 'high'],
+    models: [],
+    env: access => ({ OPENCODE_PERMISSION: JSON.stringify({ edit: access === 'read' ? 'deny' : 'allow', bash: access === 'run' ? 'allow' : 'deny', external_directory: 'deny' }) }),
+    args({ model, effort }) {
+      const a = ['run', '--format', 'json'];
+      if (model) a.push('--model', model);
+      if (effort) a.push('--variant', effort);
+      return a;
+    },
+    parse(e, s) {
+      const p = e.part || {};
+      if (e.type === 'text' && p.text) { s.text = p.text; s.say(p.text); }
+      if (e.type === 'tool_use') s.say(toolText(p.tool, { ...p.state?.input, file_path: p.state?.input?.filePath }));
+      if (e.type === 'error') s.error = e.error?.data?.message || e.error?.name || 'OpenCode stopped with an error';
+      if (e.type === 'step_finish') {
+        const t = p.tokens || {}, c = t.cache || {};
+        const u = s.usage[0] ||= row(s.model || 'default', 0, 0, 0, 0);
+        u.input += (t.input || 0) + (c.read || 0) + (c.write || 0); u.cached += c.read || 0; u.output += (t.output || 0) + (t.reasoning || 0); u.cost += p.cost || 0;
+        s.done = true;
+      }
+    },
+    async signedIn(bin) { return (await this.listModels(bin)).length > 0; },
+    async listModels(bin) { const r = await quick(bin, ['models'], { timeout: 30000 }); return r.out.split('\n').map(l => l.trim()).filter(l => /^[\w.-]+\/\S+$/.test(l)).map(l => [l, '']); },
+  },
+};
+
+export const AI_IDS = Object.keys(PROVIDERS);
+const PRETEND = ['claude', 'codex', 'gemini', 'grok'];
+
+// Any other command-line AI. It gets the prompt as input (or as a file, with {prompt_file}) and prints its answer.
+export function customAI({ name, command }) {
+  name = String(name || '').trim();
+  if (!/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,29}$/u.test(name)) throw new Error('Give it a short name, using letters and numbers.');
+  const parts = [...String(command || '').matchAll(/"([^"]*)"|(\S+)/g)].map(m => m[1] ?? m[2]);
+  if (!parts.length) throw new Error('Write the command that starts it.');
+  const [bin, ...rest] = parts, usesFile = rest.some(a => a.includes('{prompt_file}'));
+  return {
+    id: `my-${name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-')}`, name, app: name, bin, custom: true, plain: true, efforts: [], models: [], takesModel: rest.some(a => a.includes('{model}')),
+    promptFile: usesFile ? '_huddle/prompt.md' : undefined,
+    args({ model }) {
+      if (this.takesModel && !model) throw new Error(`Pick a model for ${name}`);
+      return rest.map(a => a.replaceAll('{prompt_file}', '_huddle/prompt.md').replaceAll('{model}', model || ''));
+    },
+    async signedIn() { return null; },
+  };
+}
+
+export function findBin(id) {
+  if (process.env.HUDDLE_FAKE && !PROVIDERS[id].custom) return PRETEND.includes(id) ? process.env.HUDDLE_FAKE : null;
+  if (PROVIDERS[id].custom) { const b = PROVIDERS[id].bin; return /[\\/]/.test(b) ? (fs.existsSync(b) ? b : null) : which(b); }
+  return process.env[`HUDDLE_${id.toUpperCase()}_BIN`] || which(PROVIDERS[id].bin);
+}
+
+export async function checkOne(id) {
+  const p = PROVIDERS[id], bin = findBin(id);
+  const info = { id, name: p.name, app: p.app, installed: !!bin, signedIn: false, models: p.models, efforts: p.efforts, about: p.about, takesModel: p.takesModel, install: p.pkg ? `npm install -g ${p.pkg}` : `Check that "${p.bin}" is installed`, login: p.login };
+  if (!bin) return info;
+  if (process.env.HUDDLE_FAKE && !p.custom) return { ...info, signedIn: true, models: p.models.length ? p.models : [['gpt-6.2-sol', 'demo'], ['gpt-6-luna', 'demo']] };
+  const [signedIn, models] = await Promise.all([p.signedIn(bin), p.listModels?.(bin)]);
+  return { ...info, signedIn, models: models?.length ? models : p.models };
+}
+
+export const readLimits = async id => (process.env.HUDDLE_FAKE || !PROVIDERS[id].limits || !findBin(id) ? [] : PROVIDERS[id].limits(findBin(id)));
+
+export const isLimit = m => /rate.?limit|usage limit|limit reached|quota|\b429\b|exhausted|out of credits|too many requests/i.test(m || '');
+export const isLogin = m => /not (signed|logged) in|isn't signed in|authenticat|log ?in\b|api key|auth method|unauthorized|\b401\b/i.test(m || '');
+
+// Runs one AI once. Resolves to { ok, text, error, usage } and never throws.
+export function runAI({ ai, model, effort, access, prompt, cwd, onSay = () => {}, onLimit = () => {}, signal, timeoutMs = 45 * 60e3 }) {
+  return new Promise(resolve => {
+    const p = PROVIDERS[ai], bin = findBin(ai);
+    if (!bin) return resolve({ ok: false, error: `${p.app} is not installed`, usage: [] });
+    if (signal?.aborted) return resolve({ ok: false, stopped: true, error: 'Stopped', usage: [] });
+    const s = { model, text: '', usage: [], say: t => onSay(short(t)), limit: l => onLimit(l) };
+    let child, buf = '', errText = '', timedOut = false, finished = false;
+    const finish = r => { if (finished) return; finished = true; clearTimeout(timer); signal?.removeEventListener('abort', stop); resolve(r); };
+    const stop = () => killTree(child);
+    const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
+    try {
+      if (p.promptFile) { fs.mkdirSync(path.join(cwd, '_huddle'), { recursive: true }); fs.writeFileSync(path.join(cwd, p.promptFile), prompt); }
+      child = start(bin, p.args({ model, effort, access }), { cwd, input: p.promptFile ? '' : prompt, env: { ...process.env, ...p.env?.(access), ...(process.env.HUDDLE_FAKE && { HUDDLE_FAKE_AI: ai }) } });
+    } catch (e) { return finish({ ok: false, error: e.message, usage: [] }); }
+    signal?.addEventListener('abort', stop);
+    const line = l => { if (p.plain) { l = l.replace(/\x1b\[[0-9;]*[A-Za-z]/g, ''); s.text = (s.text + l + '\n').slice(-60000); if (l.trim()) s.say(l); s.done = true; return; } l = l.trim(); if (l[0] !== '{') { if (l) errText = (errText + '\n' + l).slice(-2000); return; } let e; try { e = JSON.parse(l); } catch { return; } try { p.parse(e, s); } catch { /* an event shape we don't know */ } };
+    child.stdout.setEncoding('utf8').on('data', d => { buf += d; const parts = buf.split('\n'); buf = parts.pop(); parts.forEach(line); });
+    child.stderr.setEncoding('utf8').on('data', d => { errText = (errText + d).slice(-2000); });
+    child.on('error', e => finish({ ok: false, error: e.message, usage: s.usage }));
+    child.on('close', code => {
+      if (buf) line(buf);
+      const stopped = !!signal?.aborted;
+      let error = stopped ? 'Stopped' : timedOut ? 'Took too long and was stopped' : s.error;
+      if (!error && (code !== 0 || !s.done)) error = s.lastError || errText.trim().split('\n').slice(-3).join(' ') || `${p.app} closed early (code ${code})`;
+      finish({ ok: !error, text: (s.text || '').trim(), error: error && short(error, 400), usage: s.usage, stopped });
+    });
+  });
+}

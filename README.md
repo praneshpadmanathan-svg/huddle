@@ -1,0 +1,91 @@
+# Huddle
+
+Give one task to all your AIs. They split it up, work at the same time, tell each other what matters, and hand you one finished result.
+
+![The Huddle dashboard, with helpers working side by side](docs/dashboard.png)
+
+Connect as many AIs as you like. Huddle runs on your computer and uses the apps and logins you already have, so there are no extra API keys to set up.
+
+## Try it
+
+You need [Node.js](https://nodejs.org) 20 or newer and [Git](https://git-scm.com).
+
+```
+npx github:praneshpadmanathan-svg/huddle demo
+```
+
+The demo uses pretend AIs, so it's free and needs no login. To use it for real, open a terminal in your project folder and run:
+
+```
+npx github:praneshpadmanathan-svg/huddle
+```
+
+If you downloaded the ZIP instead, unzip it and run `node bin/huddle.js` in that folder.
+
+## Connect your AIs
+
+| AI | Install | Sign in |
+|---|---|---|
+| Claude | `npm install -g @anthropic-ai/claude-code` | `claude` |
+| ChatGPT (Codex) | `npm install -g @openai/codex` | `codex login` |
+| Gemini | `npm install -g @google/gemini-cli` | `gemini` |
+| Grok | `npm install -g @xai-official/grok` | `grok login` |
+| OpenCode, for DeepSeek, Kimi, Qwen, Copilot, OpenRouter, local models and more | `npm install -g opencode-ai` | `opencode auth login` |
+
+Any other AI that runs in a terminal can be added in the dashboard, or like this:
+
+```
+huddle add Aider "aider --yes --message-file {prompt_file}"
+```
+
+## How many AIs work on it
+
+- **Auto:** one AI looks at the task and decides. Small jobs get one helper. Bigger ones get more, and more can be added after it checks the work. You set the most it may use.
+- **Just one:** the AI you pick does the whole thing.
+- **My team:** you choose the AIs, the model for each, and how many of each. Everyone gets a part.
+
+If one AI hits its usage limit, another takes over its part.
+
+## Usage
+
+The dashboard shows tokens per AI for this task, today and the last 7 days. This counts work done through Huddle, not your other chats.
+
+| | Tokens | Cost at API prices | How much of your plan is used |
+|---|---|---|---|
+| Claude | Yes | Yes | When Claude Code reports it |
+| ChatGPT | Yes | No | Yes |
+| Gemini | Yes | No | No |
+| Grok | Yes | Sometimes | No |
+| OpenCode | Yes | Yes | No |
+| Ones you add | No | No | No |
+
+Several AIs use several times the tokens. A helper that is stopped partway may not report what it used.
+
+## What happens to your files
+
+- Helpers work on copies. Your folder changes only when you press **Put these in my folder**, and you can undo it.
+- If you edit a file while they work, Huddle won't overwrite it.
+- Files your `.gitignore` skips are not copied. Neither are `node_modules`, `.env` files, `.pem` or `.key` files.
+- By default the AIs edit files. Codex can also run commands inside its own sandbox. Letting the others run commands is a separate choice, because they then do it without asking you.
+- Copies stay in `~/.huddle/runs`. Delete them whenever you like.
+- Your task and project files go to the AI companies you connect, just as when you use their apps directly.
+
+## In the terminal
+
+```
+huddle run "add a dark mode" --mode team --ai claude:opus:2,codex
+huddle check
+huddle usage
+huddle --help
+```
+
+## How it works
+
+1. A lead AI reads the project and splits the task.
+2. Each helper gets its own copy and starts. A shared board passes notes between them while they work.
+3. As each one finishes, its work is combined with the rest. If two changed the same lines, an AI sorts it out.
+4. The lead checks the result, and adds helpers if something is missing.
+
+The code has no dependencies. Each AI is one entry in `src/providers.js`, and what they are told is in `src/prompts.js`. Run the tests with `npm test`.
+
+Huddle is not made by or linked to any of the AI companies. MIT license.

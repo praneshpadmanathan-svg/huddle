@@ -1,0 +1,263 @@
+// Runs one task: plan, work side by side, combine, check, and add more helpers if needed.
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+import { PROVIDERS, AI_IDS, runAI, isLimit, isLogin } from './providers.js';
+import { Workspace, checkFolder } from './workspace.js';
+import * as say from './prompts.js';
+
+const clamp = (n, lo, hi, d) => (Number.isFinite(+n) && n !== '' && n != null ? Math.min(hi, Math.max(lo, Math.round(+n))) : d);
+const MODEL = /^[\w.:/@[\]-]{1,80}$/;
+
+// Turns what the person picked into settings that are safe to use.
+export function readOptions(o = {}, ready = []) {
+  const mode = ['auto', 'solo', 'team'].includes(o.mode) ? o.mode : 'auto';
+  const ais = {};
+  for (const id of AI_IDS) {
+    const a = o.ais?.[id] || {};
+    if (a.model && !MODEL.test(a.model)) throw new Error(`"${a.model}" is not a valid model name.`);
+    ais[id] = { on: a.on !== false && ready.includes(id), model: a.model || '', effort: PROVIDERS[id].efforts.includes(a.effort) ? a.effort : '', count: clamp(a.count, 1, 4, 1) };
+  }
+  const on = AI_IDS.filter(id => ais[id].on);
+  if (mode !== 'solo' && !on.length) throw new Error('Connect at least one AI first.');
+  if (mode === 'solo' && o.solo && !ready.includes(o.solo)) throw new Error(`${PROVIDERS[o.solo]?.name || o.solo} is not connected.`);
+  const solo = o.solo || on[0];
+  if (!solo) throw new Error('Connect at least one AI first.');
+  if (mode === 'solo') ais[solo].on = true;
+  return {
+    mode, ais, solo, lead: on.includes(o.lead) ? o.lead : on[0] || solo, access: o.access === 'run' ? 'run' : 'edit',
+    maxHelpers: clamp(o.maxHelpers, 1, 16, 6), atOnce: clamp(o.atOnce, 1, 8, 4), maxRounds: 3,
+  };
+}
+
+export class Run extends EventEmitter {
+  constructor({ task, folder, options, home, usage, models = {} }) {
+    super();
+    this.task = String(task || '').trim();
+    if (!this.task) throw new Error('Write what you want done first.');
+    this.folder = checkFolder(folder); this.o = options; this.usage = usage; this.models = models;
+    this.id = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + Math.random().toString(36).slice(2, 5);
+    this.dir = path.join(home, 'runs', this.id);
+    this.ws = new Workspace(this.folder, this.dir);
+    this.stopper = new AbortController();
+    this.out = {}; this.nodes = []; this.notes = []; this.live = new Map(); this.seq = 0;
+    this.state = { status: 'preparing', started: Date.now(), ended: null, summary: '', answer: '', error: '', files: [], diff: '' };
+  }
+  view() {
+    const { mode, lead } = this.o;
+    return { id: this.id, task: this.task, folder: this.folder, mode, lead, ...this.state, nodes: this.nodes, notes: this.notes, out: this.out };
+  }
+  set(p) { Object.assign(this.state, p); this.changed(); }
+  changed() { this.emit('change'); }
+  stop() { this.stopper.abort(); }
+
+  // Names the lead can hand work to: one per seat for a team, one per AI in auto.
+  get seats() {
+    return AI_IDS.filter(id => this.o.ais[id].on).flatMap(id => {
+      const a = this.o.ais[id], n = this.o.mode === 'team' ? a.count : 1;
+      return Array.from({ length: n }, (_, i) => ({ who: PROVIDERS[id].name + (n > 1 ? ` ${i + 1}` : ''), ai: id, ...a }));
+    });
+  }
+  teamText() {
+    const limits = this.usage.summary(this.id).limits;
+    return this.seats.filter(s => !this.out[s.ai]).map(s => {
+      const l = (limits[s.ai] || []).filter(x => x.percent != null).map(x => `${x.label} ${x.percent}% used`).join(', ');
+      const m = this.o.mode === 'auto' && !s.model && this.models[s.ai]?.length ? ` Models: ${this.models[s.ai].slice(0, 8).map(([k, d]) => `${k} (${d})`).join('; ')}.` : '';
+      return `- ${s.who}${l ? `, ${l}` : ''}.${m}`;
+    }).join('\n');
+  }
+  seatFor(who) {
+    const w = String(who || '').toLowerCase().trim();
+    return this.seats.find(s => s.who.toLowerCase() === w) || this.seats.find(s => s.ai === w || w.startsWith(s.who.toLowerCase()));
+  }
+  nextAI(not) { return AI_IDS.find(id => id !== not && this.o.ais[id].on && !this.out[id]); }
+
+  addNode(n) {
+    const node = { id: `${++this.seq}`, kind: 'work', status: 'waiting', round: 1, after: [], says: [], files: [], usage: [], started: null, ended: null, report: '', error: '', ...n };
+    this.nodes.push(node); this.changed(); return node;
+  }
+
+  // Runs one AI for a node. If that AI is out of usage, signed out or keeps failing, another one takes over.
+  async ask(node, prompt, cwd, access) {
+    const tried = new Set();
+    for (;;) {
+      node.status = 'working'; node.started ||= Date.now(); tried.add(node.ai); this.changed();
+      const r = await runAI({
+        ai: node.ai, model: node.model, effort: node.effort, access, cwd, signal: this.stopper.signal,
+        prompt: typeof prompt === 'function' ? prompt() : prompt,
+        onSay: t => { if (t && t !== node.says.at(-1)) { node.says.push(t); if (node.says.length > 60) node.says.shift(); this.changed(); } },
+        onLimit: l => { this.usage.setLimit(node.ai, l); this.changed(); },
+      });
+      node.usage.push(...r.usage); this.usage.add(this.id, node.ai, r.usage);
+      if (r.ok) return r.text;
+      if (this.stopper.signal.aborted) throw new Error('Stopped');
+      const name = PROVIDERS[node.ai].name;
+      if (isLimit(r.error)) this.out[node.ai] = 'Hit its usage limit';
+      else if (isLogin(r.error)) this.out[node.ai] = 'Needs you to sign in';
+      const next = AI_IDS.find(id => !tried.has(id) && this.o.ais[id].on && !this.out[id]);
+      if (this.o.mode === 'solo' || !next) throw new Error(r.error);
+      node.says.push(`${name} stopped (${r.error}). ${PROVIDERS[next].name} is taking over.`);
+      Object.assign(node, { ai: next, who: `${PROVIDERS[next].name} (for ${node.who.split(' (')[0]})`, model: this.o.ais[next].model, effort: this.o.ais[next].effort });
+    }
+  }
+
+  async askJson(node, prompt, cwd, field) {
+    let text = await this.ask(node, prompt, cwd, 'read');
+    let json = say.readJson(text, field);
+    if (!json) { text = await this.ask(node, `${prompt}\n\nYour last reply had no usable JSON. Reply with only the JSON.`, cwd, 'read'); json = say.readJson(text, field); }
+    return { json, text };
+  }
+
+  leadNode(kind, title, round) {
+    const ai = this.out[this.o.lead] ? this.nextAI() || this.o.lead : this.o.lead;
+    return this.addNode({ kind, title, round, ai, who: PROVIDERS[ai].name, model: this.o.ais[ai].model, effort: this.o.ais[ai].effort });
+  }
+  finish(node, status, extra = {}) { Object.assign(node, { status, ended: Date.now(), ...extra }); this.changed(); }
+
+  addTasks(list, round, room) {
+    const ids = new Map(), made = [];
+    for (const t of (Array.isArray(list) ? list : []).slice(0, room)) {
+      if (!t || !t.instructions) continue;
+      let seat = this.seatFor(t.who);
+      if (!seat || this.out[seat.ai]) { const ai = this.nextAI(); if (!ai) break; seat = this.seats.find(s => s.ai === ai); }
+      const known = (this.models[seat.ai] || []).some(([k]) => k === t.model);
+      const node = this.addNode({ round, title: String(t.title || t.id || 'Work').slice(0, 80), instructions: String(t.instructions), who: seat.who, ai: seat.ai, effort: seat.effort, model: seat.model || (this.o.mode === 'auto' && known ? t.model : ''), wants: t.after });
+      if (t.id != null) ids.set(String(t.id), node.id);
+      made.push(node);
+    }
+    // Only wait for tasks listed earlier, so two tasks can never wait for each other.
+    made.forEach((n, i) => { const before = new Set(made.slice(0, i).map(x => x.id)); n.after = (Array.isArray(n.wants) ? n.wants : []).map(x => ids.get(String(x))).filter(x => before.has(x)); delete n.wants; });
+    return made;
+  }
+
+  async work(node) {
+    let dir;
+    try {
+      dir = await this.ws.branch(node.id);
+      this.live.set(node, { dir, read: 0 }); this.board();
+      const alone = this.o.mode === 'solo';
+      const tasks = this.nodes.filter(n => n.kind === 'work');
+      const done = tasks.filter(n => n.status === 'done' || n.status === 'failed');
+      const text = await this.ask(node, () => say.helperPrompt({ task: this.task, me: node, tasks, done, access: this.o.access, alone }), dir, this.o.access);
+      this.board(); this.live.delete(node);
+      node.report = text; node.status = 'combining'; this.changed();
+      const r = await this.ws.join(dir, `${node.who}: ${node.title}`, async files => {
+        node.says.push('Someone else changed the same lines. Fixing that now.');
+        const ai = this.out[node.ai] ? this.nextAI() : node.ai;
+        if (!ai) throw new Error('no AI is free to fix the clash');
+        const fix = this.addNode({ kind: 'fix', title: 'Fix clashing edits', round: node.round, after: [node.id], ai, who: PROVIDERS[ai].name, model: this.o.ais[ai].model, effort: this.o.ais[ai].effort });
+        try { await this.ask(fix, say.clashPrompt(files, node.title), this.ws.main, 'edit'); this.finish(fix, 'done', { files }); }
+        catch (e) { this.finish(fix, 'failed', { error: e.message }); throw e; }
+      });
+      this.finish(node, 'done', { files: r.files });
+    } catch (e) {
+      this.live.delete(node);
+      this.finish(node, this.stopper.signal.aborted ? 'stopped' : 'failed', { error: e.message });
+    }
+  }
+
+  async workAll(nodes) {
+    const busy = new Set(), left = new Set(nodes);
+    while (left.size || busy.size) {
+      for (const n of [...left]) {
+        if (this.stopper.signal.aborted) { left.delete(n); this.finish(n, 'stopped'); continue; }
+        const needs = n.after.map(id => this.nodes.find(x => x.id === id));
+        if (needs.some(x => ['failed', 'stopped'].includes(x.status))) { left.delete(n); this.finish(n, 'failed', { error: 'A part it needed did not finish' }); continue; }
+        if (busy.size >= this.o.atOnce || needs.some(x => x.status !== 'done')) continue;
+        left.delete(n);
+        const p = this.work(n).finally(() => busy.delete(p));
+        busy.add(p);
+      }
+      if (busy.size) await Promise.race(busy);
+    }
+  }
+
+  // The live board: collects each helper's notes and shows them to everyone else.
+  board() {
+    let fresh = false;
+    for (const [node, l] of this.live) {
+      let text; try { text = fs.readFileSync(path.join(l.dir, '_huddle', 'notes.md'), 'utf8'); } catch { continue; }
+      const lines = text.split('\n').map(x => x.replace(/^[-*\s]+/, '').trim()).filter(x => x && !x.startsWith('#'));
+      for (const x of lines.slice(l.read)) { this.notes.push({ t: Date.now(), who: node.who, ai: node.ai, text: x.slice(0, 500) }); fresh = true; }
+      l.read = Math.max(l.read, lines.length);
+    }
+    const md = ['# Live board', '', '## Who is doing what', ...this.nodes.filter(n => n.kind === 'work').map(n => `- ${n.who}: ${n.title} (${n.status})`), '', '## Notes', ...(this.notes.length ? this.notes.slice(-60).map(n => `- ${n.who}: ${n.text}`) : ['Nothing yet.']), ''].join('\n');
+    for (const l of this.live.values()) if (l.md !== md) { try { fs.writeFileSync(path.join(l.dir, '_huddle', 'board.md'), md); l.md = md; } catch { /* helper just ended */ } }
+    if (fresh) this.changed();
+  }
+
+  async plan() {
+    const { mode, maxHelpers } = this.o;
+    const room = mode === 'team' ? Math.max(maxHelpers, this.seats.length) : maxHelpers;
+    this.set({ status: 'planning' });
+    const node = this.leadNode('plan', 'Split up the task', 0);
+    let nodes = [];
+    try {
+      const { json } = await this.askJson(node, say.planPrompt({ task: this.task, team: this.teamText(), mode, maxHelpers: room }), this.ws.main, 'tasks');
+      nodes = this.addTasks(json?.tasks, 1, room);
+      this.set({ summary: String(json?.summary || '') });
+      this.finish(node, 'done', { report: this.state.summary });
+    } catch (e) { this.finish(node, this.stopper.signal.aborted ? 'stopped' : 'failed', { error: e.message }); throw e; }
+    if (!nodes.length) nodes = this.addTasks([{ title: 'Do the task', who: node.ai, instructions: 'The task could not be split, so do all of it.' }], 1, 1);
+    if (mode === 'team') {
+      const first = [...nodes];
+      for (const s of this.seats) if (!this.out[s.ai] && !nodes.some(n => n.who === s.who) && nodes.length < room) {
+        const [n] = this.addTasks([{ title: 'Check and fix the work', who: s.who, instructions: 'Read what the others made, check that it fits together and does what was asked, and fix mistakes you find.' }], 1, 1);
+        if (n) { n.after = first.map(x => x.id); nodes.push(n); }
+      }
+    }
+    return { nodes, room };
+  }
+
+  async go() {
+    const timer = setInterval(() => this.board(), 1500);
+    try {
+      await this.ws.create();
+      const works = () => this.nodes.filter(n => n.kind === 'work');
+      if (this.o.mode === 'solo') {
+        const a = this.o.ais[this.o.solo];
+        this.set({ status: 'working' });
+        await this.workAll([this.addNode({ title: 'Do the task', who: PROVIDERS[this.o.solo].name, ai: this.o.solo, model: a.model, effort: a.effort })]);
+      } else {
+        const { nodes, room } = await this.plan();
+        let batch = nodes;
+        for (let round = 1; batch.length; round++) {
+          this.set({ status: 'working' });
+          await this.workAll(batch);
+          if (this.stopper.signal.aborted || works().every(n => n.status !== 'done')) break;
+          if (works().length === 1) break; // one helper was enough, so there is nothing to combine or compare
+          this.set({ status: 'checking', files: (await this.ws.diff()).files });
+          const left = (this.o.mode === 'team' ? room + this.seats.length : room) - works().length, last = round >= this.o.maxRounds;
+          const node = this.leadNode('check', 'Check it all together', round);
+          try {
+            const { json, text } = await this.askJson(node, say.reviewPrompt({ task: this.task, tasks: works(), files: this.state.files, team: this.teamText(), left, last }), this.ws.main, 'done');
+            batch = json && json.done === false && !last ? this.addTasks(json.tasks, round + 1, left) : [];
+            this.finish(node, 'done', { report: batch.length ? `Added ${batch.length} more ${batch.length === 1 ? 'helper' : 'helpers'}` : 'Done' });
+            this.set({ answer: String(json?.answer || (json ? '' : text)) });
+          } catch (e) { this.finish(node, 'failed', { error: e.message }); this.set({ answer: 'The final check could not run, so look over the changes yourself.' }); batch = []; }
+        }
+      }
+      const good = works().filter(n => n.status === 'done'), d = await this.ws.diff();
+      const stopped = this.stopper.signal.aborted;
+      if (!good.length) return this.set({ status: stopped ? 'stopped' : 'failed', error: stopped ? '' : works().find(n => n.error)?.error || 'No helper finished.' });
+      const answer = this.state.answer || (good.length === 1 ? good[0].report : good.map(n => `${n.title}: ${n.report}`).join('\n\n'));
+      this.set({ status: d.files.length ? 'ready' : 'answered', answer, files: d.files, diff: d.text, error: stopped ? 'Stopped early. This is what was finished.' : '' });
+    } catch (e) {
+      const stopped = this.stopper.signal.aborted;
+      this.set({ status: stopped ? 'stopped' : 'failed', error: stopped ? '' : e.message });
+    } finally {
+      clearInterval(timer);
+      this.set({ ended: Date.now() });
+      try { fs.writeFileSync(path.join(this.dir, 'run.json'), JSON.stringify(this.view())); } catch { /* history is optional */ }
+    }
+  }
+
+  async apply() {
+    if (this.state.status !== 'ready') throw new Error('There is nothing to apply.');
+    const r = await this.ws.apply(); if (r.ok) this.set({ status: 'applied' }); return r;
+  }
+  async undo() {
+    if (this.state.status !== 'applied') throw new Error('There is nothing to undo.');
+    const r = await this.ws.undo(); if (r.ok) this.set({ status: 'ready' }); return r;
+  }
+}

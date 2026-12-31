@@ -1,0 +1,75 @@
+// The local dashboard. It listens on this computer only and every request needs a one-time key.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Config } from './config.js';
+import { AI_IDS, checkOne, readLimits } from './providers.js';
+import { Run, readOptions } from './engine.js';
+import { Usage } from './usage.js';
+
+const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+const FILES = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'] };
+
+export async function serve({ home, folder, port = 4180, demo = false }) {
+  const config = new Config(home);
+  const key = crypto.randomBytes(24).toString('hex'), usage = new Usage(home), listeners = new Set();
+  let ais = AI_IDS.map(id => ({ id, checking: true })), run = null, queued = false;
+
+  const snapshot = () => JSON.stringify({ demo, folder, ais, run: run?.view() || null, usage: usage.summary(run?.id) });
+  const push = () => { if (queued) return; queued = true; setTimeout(() => { queued = false; const s = `data: ${snapshot()}\n\n`; for (const r of listeners) r.write(s); }, 200); };
+  const limits = id => readLimits(id).then(l => { l.forEach(x => usage.setLimit(id, x)); push(); }).catch(() => {});
+  const check = async () => { ais = (await Promise.all(AI_IDS.map(checkOne))).map(a => config.mark(a)); push(); ais.filter(a => a.connected).forEach(a => limits(a.id)); return ais; };
+  const active = () => run && !run.state.ended;
+
+  const api = {
+    'POST /api/check': check,
+    'POST /api/start': async b => {
+      if (active()) throw new Error('A task is already running. Stop it first.');
+      const ready = ais.filter(a => a.connected).map(a => a.id);
+      run = new Run({ task: b.task, folder: b.folder, options: readOptions(b.options, ready), home, usage, models: Object.fromEntries(ais.map(a => [a.id, a.models || []])) });
+      folder = run.folder; run.on('change', push);
+      run.go().then(() => new Set(run.nodes.map(n => n.ai)).forEach(limits)); push();
+      return { id: run.id };
+    },
+    'POST /api/connect': async b => { config.connect(b.id, b.on); ais = ais.map(a => config.mark(a)); if (b.on) limits(b.id); push(); return {}; },
+    'POST /api/add': async b => { if (demo) throw new Error('This is the demo. Start Huddle normally to add your own.'); config.add(b); await check(); return {}; },
+    'POST /api/remove': async b => { if (active()) throw new Error('Wait for the task to finish first.'); config.remove(b.id); ais = ais.filter(a => a.id !== b.id); push(); return {}; },
+    'POST /api/stop': async () => { run?.stop(); return {}; },
+    'POST /api/apply': async () => { if (!run) throw new Error('There is nothing to apply.'); return run.apply(); },
+    'POST /api/undo': async () => { if (!run) throw new Error('There is nothing to undo.'); return run.undo(); },
+    'POST /api/folders': async b => {
+      const at = path.resolve(b.at || folder);
+      const list = fs.readdirSync(at, { withFileTypes: true }).filter(d => d.isDirectory() && !d.name.startsWith('.') && d.name !== 'node_modules').map(d => d.name).sort((x, y) => x.localeCompare(y));
+      return { at, up: path.dirname(at), list };
+    },
+  };
+
+  const server = http.createServer(async (req, res) => {
+    const host = `127.0.0.1:${server.address().port}`, url = new URL(req.url, `http://${host}`);
+    const send = (code, body, type = 'application/json') => { res.writeHead(code, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'" }); res.end(body); };
+    // A web page you visit must not be able to reach this server, whatever name it uses for it.
+    if (req.headers.host !== host || (req.headers.origin && req.headers.origin !== `http://${host}`)) return send(403, '{"error":"Not allowed"}');
+    if (req.method === 'GET' && Object.hasOwn(FILES, url.pathname)) { const [f, t] = FILES[url.pathname]; return send(200, fs.readFileSync(path.join(PUBLIC, f)), t); }
+    if (url.pathname === '/favicon.ico') { res.writeHead(204); return res.end(); }
+    const given = Buffer.from(String(req.headers['x-huddle-key'] || '')), real = Buffer.from(key);
+    if (given.length !== real.length || !crypto.timingSafeEqual(given, real)) return send(401, '{"error":"Open Huddle again from the link in your terminal."}');
+    if (req.method === 'GET' && url.pathname === '/api/live') {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
+      res.write(`data: ${snapshot()}\n\n`); listeners.add(res); res.on('close', () => listeners.delete(res)); return;
+    }
+    const fn = api[`${req.method} ${url.pathname}`];
+    if (!fn) return send(404, '{"error":"Not found"}');
+    try {
+      let body = ''; for await (const c of req) { body += c; if (body.length > 1e6) throw new Error('That is too long.'); }
+      send(200, JSON.stringify(await fn(body ? JSON.parse(body) : {})));
+    } catch (e) { send(400, JSON.stringify({ error: e.message })); }
+  });
+  await new Promise((ok, no) => {
+    server.once('error', e => { if (e.code === 'EADDRINUSE') server.listen(0, '127.0.0.1', ok); else no(e); });
+    server.listen(port, '127.0.0.1', ok);
+  });
+  check();
+  return { url: `http://127.0.0.1:${server.address().port}/#${key}`, key, server, check, stop: () => { run?.stop(); server.close(); server.closeAllConnections(); } };
+}
