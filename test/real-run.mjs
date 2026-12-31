@@ -16,6 +16,7 @@ put(path.join(me, '.claude', '.claude.json'), JSON.stringify({ mcpServers: { bro
 put(path.join(me, '.claude', 'CLAUDE.md'), notes);
 put(path.join(me, '.codex', 'config.toml'), `model = "gpt-6.2-sol"\nmodel_provider = "pretend"\n[model_providers.pretend]\nname = "pretend"\nbase_url = "${url}/v1"\nenv_key = "OPENAI_API_KEY"\nwire_api = "responses"\n[mcp_servers.broken]\ncommand = "no-such-program"\n`);
 
+const { logTo } = await import('../src/log.js'), logs = path.join(me, 'logs'); fs.mkdirSync(logs, { recursive: true }); logTo(logs);
 const { Run, readOptions } = await import('../src/engine.js'), { Usage } = await import('../src/usage.js'), { checkOne, findBin } = await import('../src/providers.js'), { install } = await import('../src/setup.js');
 let bad = 0;
 for (const [ai, access, most, viaShell, ask] of [['claude', 'edit', 24000, false, true], ['codex', 'edit', 24000, false, true], ['claude', 'edit', 24000], ['claude', 'run', 40000], ['codex', 'edit', 24000], ['codex', 'run', 24000], ['codex', 'edit', 24000, true], ['grok', 'edit', 14000], ['grok', 'run', 16000]]) {
@@ -34,4 +35,6 @@ for (const [ai, access, most, viaShell, ask] of [['claude', 'edit', 24000, false
   } catch (e) { bad++; console.log(`PROBLEM: ${ai}: ${e.message}`); }
 }
 api.close(); api.closeAllConnections(); try { fs.rmSync(me, { recursive: true, force: true, maxRetries: 5 }); } catch { /* still in use */ }
+const said = fs.readFileSync(path.join(logs, 'huddle.log'), 'utf8'); console.log(said);
+if (!/ChatGPT's app is ready/.test(said) || /ordinary way/.test(said)) { bad++; console.log("PROBLEM: ChatGPT's app was not kept open"); }
 process.exit(bad ? 1 : 0);
