@@ -250,3 +250,10 @@ test('Windows: the Open Huddle link is added and removed', { skip: process.platf
   await register(home); const r = await look(); assert.equal(r.code, 0, r.err); assert.ok(r.out.includes(`start "Huddle" /min "${path.join(home, 'Start-Huddle.cmd')}"`), r.out); assert.ok(!r.out.includes('%1'));
   await unregister(); assert.notEqual((await look()).code, 0);
 });
+
+test('npm launchers are followed to the real program, with or without a file ending', async () => {
+  const { behindCmd } = await import('../src/spawn.js'), dir = temp();
+  const cmd = to => { const f = path.join(dir, 'x.cmd'); fs.writeFileSync(f, `@ECHO off\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n)\r\n"%_prog%"  "%dp0%\\${to}" %*\r\n`); return f; };
+  for (const [name, text] of [['app', '#!/usr/bin/env node\n'], ['app.js', ''], ['app.exe', 'MZ']]) { fs.writeFileSync(path.join(dir, name), text); assert.equal(behindCmd(cmd(name)), path.join(dir, name)); }
+  fs.writeFileSync(path.join(dir, 'shell'), '#!/bin/sh\n'); const f = cmd('shell'); assert.equal(behindCmd(f), f);
+});

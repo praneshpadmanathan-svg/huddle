@@ -24,19 +24,21 @@ export function which(name, env = process.env) { // The first match on PATH
 const PLAIN = /^[\w.,:/=@[\]*+-]+$/;
 
 // npm's .cmd files only point at the real program. Starting that directly means no quoting problems.
-function behindCmd(bin) {
+const isScript = f => { if (/\.[cm]?js$/i.test(f)) return true; try { const h = fs.openSync(f), b = Buffer.alloc(64); fs.readSync(h, b, 0, 64, 0); fs.closeSync(h); return /^#!.*\bnode\b/.test(b.toString().split('\n')[0]); } catch { return false; } };
+export function behindCmd(bin) {
   try {
-    for (const m of fs.readFileSync(bin, 'utf8').matchAll(/"%(?:~dp0|dp0%)\\?([^"%]+\.(?:[cm]?js|exe))"/gi)) {
-      const f = path.resolve(path.dirname(bin), m[1]); if (!/[\\/]node\.exe$/i.test(f) && fs.existsSync(f)) return f;
+    for (const m of fs.readFileSync(bin, 'utf8').matchAll(/"%(?:~dp0|dp0%)\\?([^"%]+)"/gi)) {
+      const f = path.resolve(path.dirname(bin), m[1].replaceAll('\\', path.sep)); if (/[\\/]node(\.exe)?$/i.test(f) || !fs.existsSync(f)) continue;
+      if (/\.exe$/i.test(f) || isScript(f)) return f;
     }
   } catch { /* not a file we can read */ }
   return bin;
 }
 
 export function start(bin, args, { cwd, env = process.env, input } = {}) {
-  if (WIN && /\.cmd$/i.test(bin)) bin = behindCmd(bin);
+  const script = WIN && /\.cmd$/i.test(bin) && (bin = behindCmd(bin)) && !/\.(cmd|exe)$/i.test(bin);
   let file = bin, argv = args, shell = false;
-  if (/\.[cm]?js$/i.test(bin)) { file = process.execPath; argv = [bin, ...args]; }
+  if (script || /\.[cm]?js$/i.test(bin)) { file = process.execPath; argv = [bin, ...args]; }
   else if (WIN && /\.(cmd|bat)$/i.test(bin)) {
     const bad = args.find(a => !PLAIN.test(a));
     if (bad !== undefined) throw new Error(`Unsafe argument: ${bad}`);
