@@ -257,3 +257,33 @@ test('npm launchers are followed to the real program, with or without a file end
   for (const [name, text] of [['app', '#!/usr/bin/env node\n'], ['app.js', ''], ['app.exe', 'MZ']]) { fs.writeFileSync(path.join(dir, name), text); assert.equal(behindCmd(cmd(name)), path.join(dir, name)); }
   fs.writeFileSync(path.join(dir, 'shell'), '#!/bin/sh\n'); const f = cmd('shell'); assert.equal(behindCmd(f), f);
 });
+
+test('follow-up: builds on a result that is not in the folder yet, then applies both', async () => {
+  const { run, folder, home } = make({ mode: 'auto' }); await run.go();
+  const next = new Run({ task: 'Make the button bigger', folder, home, usage: new Usage(home), options: readOptions({ mode: 'auto' }, FOUR), from: run }); await next.go();
+  assert.equal(next.state.status, 'ready', next.state.error); assert.equal(next.nodes.length, 1, 'one AI, one request');
+  assert.ok(next.state.files.some(f => f.path === 'index.html'), 'keeps the earlier files'); assert.ok((await next.apply()).ok);
+  assert.match(fs.readFileSync(path.join(folder, 'style.css'), 'utf8'), /#time[\s\S]*#start \{ font-size: 28px/);
+  const third = new Run({ task: 'Again', folder, home, usage: new Usage(home), options: readOptions({ mode: 'solo', solo: 'claude' }, FOUR), from: next });
+  assert.match(third.brief, /^Again[\s\S]*Build a study timer\nThen: Make the button bigger/); assert.ok(third.brief.length < 2300);
+});
+
+test('failures say what to do about them', async () => {
+  for (const [msg, kind, model] of [['You have hit your usage limit', 'limit', ''], ['Not logged in. Please run /login', 'login', ''], ["The model 'nope' does not exist or you do not have access to it", 'model', 'nope'], ['Something odd', 'other', '']]) {
+    process.env.HUDDLE_FAKE_FAIL = msg;
+    try { const { run } = make({ mode: 'solo', solo: 'claude', ais: { claude: { model } } }); await run.go(); assert.equal(run.state.status, 'failed'); assert.equal(run.state.fix?.kind, kind, msg); assert.equal(run.state.error, run.state.fix.text); }
+    finally { delete process.env.HUDDLE_FAKE_FAIL; }
+  }
+});
+
+test('past tasks: listed newest first, cleared ones stay cleared, cut-off ones say so, old ones are removed', async () => {
+  const { run, folder, home } = make({ mode: 'solo', solo: 'claude' }, 'First'); await run.go();
+  assert.ok(!fs.existsSync(path.join(run.dir, 'helpers')), 'helper copies are removed');
+  run.cleared = true; run.keep(); assert.equal(Run.last(home), null); assert.equal(Run.history(home)[0].task, 'First');
+  const cut = path.join(home, 'runs', '99999999999999abc'); fs.cpSync(run.dir, cut, { recursive: true });
+  const f = path.join(cut, 'run.json'), v = JSON.parse(fs.readFileSync(f)); fs.writeFileSync(f, JSON.stringify({ ...v, cleared: false, ended: null, status: 'working' }));
+  const back = Run.last(home, new Usage(home)); assert.equal(back.state.status, 'stopped'); assert.match(back.state.error, /closed before/);
+  assert.throws(() => Run.load(home, new Usage(home), '../../etc'), /no longer saved/);
+  for (let i = 10; i < 45; i++) { const d = path.join(home, 'runs', `100000000000${i}abc`); fs.mkdirSync(d); fs.writeFileSync(path.join(d, 'run.json'), '{}'); }
+  Run.tidy(home, run.id); assert.equal(Run.ids(home).length, 30); assert.ok(fs.existsSync(folder));
+});

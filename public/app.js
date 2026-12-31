@@ -64,7 +64,7 @@ function drawBoxes() {
   $('none')?.remove();
   list.forEach((a, n) => {
     let b = boxes.get(a.id); if (!b) { b = makeBox(a, n); boxes.set(a.id, b); $('ais').append(b.el); }
-    const p = pick(a.id), mine = r ? r.nodes.filter(x => x.ai === a.id) : [], live = mine.filter(x => ['working', 'combining'].includes(x.status)), out = r?.out[a.id], used = busy() && mine.length;
+    const p = pick(a.id), mine = r ? r.nodes.filter(x => x.ai === a.id) : [], live = mine.filter(x => ['working', 'combining'].includes(x.status)), out = busy() || !r?.fix ? r?.out[a.id] : null, used = busy() && mine.length;
     if (b.model !== `${p.model}`) { b.model = `${p.model}`; b.slot.replaceChildren(tile(a, 0, p.model)); b.el.style.setProperty('--c', color(a, p.model)); }
     b.el.classList.toggle('on', live.length > 0); b.el.classList.toggle('off', !active(a.id)); b.el.classList.toggle('used', !!used);
     b.sw.checked = active(a.id); b.sw.disabled = busy();
@@ -76,7 +76,7 @@ function drawBoxes() {
     const last = mine.at(-1), text = out || (live.length ? `${live.at(-1).says.at(-1) || 'Starting'}${live.length > 1 ? ` and ${live.length - 1} more` : ''}` : busy() && last ? (last.status === 'waiting' ? 'Waiting its turn' : last.status === 'done' ? 'Done' : last.error || 'Stopped') : '');
     const mark = live.length ? 'dots' : busy() && last?.status === 'done' ? 'check' : 'go';
     if (b.text !== text || b.mark !== mark) { b.text = text; b.foot.title = text; if (b.mark !== mark) { b.mark = mark; b.foot.replaceChildren(h('span'), mark === 'dots' ? h('span', { className: 'dots' }, h('i'), h('i'), h('i')) : icon(mark, mark === 'check' ? 'tick' : '')); } b.foot.firstChild.textContent = text; }
-    b.foot.classList.toggle('bad', !!out); b.foot.hidden = !text; b.picks.hidden = !!text;
+    b.foot.classList.toggle('bad', !!out); b.foot.hidden = !text; b.picks.hidden = !!text && busy();
     const week = U.week[a.id]; b.odo.title = week?.cached ? `New tokens. In 7 days it also re-read ${num(week.cached)} it had already seen, which cost far less.` : '';
     const ps = JSON.stringify([a.models, p.model, p.count, P.mode]); if (b.ps !== ps && !b.picks.contains(document.activeElement?.matches('input') ? document.activeElement : null)) { b.ps = ps; b.picks.replaceChildren(...drawPicks(a, p)); }
   });
@@ -101,12 +101,23 @@ function ink(first) {
   const s = $('ink').style; s.setProperty('--tl', first ? '0s' : right ? '.5s' : '.24s'); s.setProperty('--tr', first ? '0s' : right ? '.24s' : '.5s'); s.setProperty('--l', `${l}px`); s.setProperty('--r', `${r.right - b.right}px`);
 }
 
+const ENDED = { ready: 'Finished', answered: 'Finished', applied: "It's in your folder", failed: "It didn't work", stopped: 'Stopped' };
+// When a task ends while the page is in the background, the tab says so, and a notification too if they asked for one.
+let wasBusy = null, told = '';
+function tell(r) {
+  if (!document.hidden) return '';
+  if (P.tell && 'Notification' in window && Notification.permission === 'granted') { const n = new Notification(ENDED[r.status], { body: r.task.slice(0, 120), icon: 'logo.svg' }); n.onclick = () => { window.focus(); n.close(); }; }
+  return ENDED[r.status];
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && told) { told = ''; draw(); } });
+
 function drawRun() {
   const r = S.run, b = busy();
   document.body.classList.toggle('busy', !!b);
   $('go').firstChild.textContent = b ? 'Stop' : 'Start'; $('go').disabled = !b && !on().length;
   $('modehelp').textContent = b ? `${STATUS[r.status] || 'Working'}, ${clock(Date.now() - r.started)}. ${r.summary || 'You can leave this page. The work keeps going.'}` : `${HELP[P.mode]}${P.saver ? ' Token saver is on.' : ''}`;
-  document.title = b ? `${STATUS[r.status] || 'Working'} · Huddle` : 'Huddle';
+  if (r && wasBusy === r.id && !b) told = tell(r); wasBusy = b ? r.id : null;
+  document.title = b ? `${STATUS[r.status] || 'Working'} · Huddle` : told ? `✓ ${told} · Huddle` : 'Huddle';
   if (!r) { if ($('res')) { $('run').replaceChildren(); resSig = ''; } return; }
   if (!$('res')) $('run').replaceChildren(h('div', { id: 'res' }), h('div', { id: 'log', className: 'box' }, h('details', {}, h('summary', {}, h('h3', {}, 'What each one did')), h('div', { id: 'lanes' }), h('div', { id: 'notes' }))));
   drawLog(r);
@@ -124,14 +135,28 @@ function drawLog(r) {
 }
 function drawResult(r) {
   if (!r.ended) return $('res').replaceChildren();
-  const T = { ready: 'Finished', answered: 'Finished', applied: "It's in your folder", failed: "It didn't work", stopped: 'Stopped' };
   const say = h('span', { className: 'bad', role: 'alert' });
   const go = async name => { say.textContent = ''; try { const x = await call(name); if (x.clash) say.textContent = `You changed these files in the meantime, so nothing was written: ${x.clash.join(', ')}`; else if (x.skipped?.length) problem(`Left out for safety: ${x.skipped.join(', ')}`); } catch (e) { say.textContent = e.message; } };
   const chunks = r.diff.split(/^(?=diff --git )/m).filter(c => c.startsWith('diff')), n = r.files.length;
-  $('res').replaceChildren(h('div', { className: 'res box' }, h('div', { className: 'top' }, h('div', {}, h('h2', {}, T[r.status]), h('p', { className: 'soft' }, `${clock(r.ended - r.started)}${n ? `, ${n} ${n === 1 ? 'file' : 'files'}` : ''}${r.status === 'ready' ? '. Your folder has not changed yet.' : ''}`)), h('div', { className: 'id' }, h('div', { className: 'cluster' }, [...new Set(r.nodes.filter(x => x.status === 'done').map(x => x.ai))].map(id => tile(byId(id), 40, pick(id).model))), h('button', { type: 'button', className: 'quiet', onclick: () => call('clear').catch(e => problem(e.message)) }, 'Clear'))),
+  const more = h('input', { id: 'follow', autocomplete: 'off', placeholder: 'Ask for a change', 'aria-label': 'Ask for a change', oninput: e => { send.disabled = !e.target.value.trim(); } }), send = h('button', { className: 'quiet', disabled: true }, 'Send');
+  $('res').replaceChildren(h('div', { className: 'res box' }, h('div', { className: 'top' }, h('div', {}, h('h2', {}, ENDED[r.status]), h('p', { className: 'soft' }, `${clock(r.ended - r.started)}${n ? `, ${n} ${n === 1 ? 'file' : 'files'}` : ''}${r.status === 'ready' ? '. Your folder has not changed yet.' : ''}`)), h('div', { className: 'id' }, h('div', { className: 'cluster' }, [...new Set(r.nodes.filter(x => x.status === 'done').map(x => x.ai))].map(id => tile(byId(id), 40, pick(id).model))), h('button', { type: 'button', className: 'quiet', onclick: () => call('clear').catch(e => problem(e.message)) }, 'Clear'))),
+    h('p', { className: 'asked', title: r.task }, r.task),
     r.error ? h('p', { className: 'bad answer' }, r.error) : null, r.answer ? h('p', { className: 'answer' }, r.answer) : null,
     n ? h('div', { className: 'acts' }, r.status === 'ready' ? h('button', { type: 'button', className: 'main', onclick: () => go('apply') }, 'Put it in my folder') : r.status === 'applied' ? h('button', { type: 'button', className: 'quiet', onclick: () => go('undo') }, 'Undo') : null, say) : null,
-    r.files.map((f, i) => h('details', {}, h('summary', {}, f.path, h('span', { className: 'a' }, `+${f.added}`), f.removed ? h('span', { className: 'r' }, `-${f.removed}`) : null), h('pre', {}, (chunks[i] || 'Too long to show here').split('\n').filter(l => !/^(diff|index|---|\+\+\+|new file|deleted file)/.test(l)).slice(0, 1500).map(l => h('i', { className: l[0] === '+' ? 'a' : l[0] === '-' ? 'r' : '' }, l || ' ')))))));
+    ['failed', 'stopped'].includes(r.status) ? h('div', { className: 'acts' }, fixes(r)) : null,
+    r.files.map((f, i) => h('details', {}, h('summary', {}, f.path, h('span', { className: 'a' }, `+${f.added}`), f.removed ? h('span', { className: 'r' }, `-${f.removed}`) : null), h('pre', {}, (chunks[i] || 'Too long to show here').split('\n').filter(l => !/^(diff|index|---|\+\+\+|new file|deleted file)/.test(l)).slice(0, 1500).map(l => h('i', { className: l[0] === '+' ? 'a' : l[0] === '-' ? 'r' : '' }, l || ' '))))),
+    ['ready', 'answered', 'applied'].includes(r.status) ? h('form', { className: 'follow', onsubmit: e => { e.preventDefault(); begin({ task: more.value, follow: r.id }); } }, more, send) : null));
+}
+// The one button that is most likely to help, first.
+function fixes(r) {
+  const f = r.fix || {}, a = f.ai && byId(f.ai), again = o => () => begin({ again: r.id }, o), b = (text, onclick, main) => h('button', { type: 'button', className: main ? 'main' : 'quiet', onclick }, text);
+  if (f.kind === 'login') return [b(`Sign in to ${a.name}`, () => { drawConnect(); call('setup', { id: a.id }).catch(e => problem(e.message)); }, true), b('Try again', again())];
+  if (f.kind === 'model') return b(`Use ${a.name}'s usual model`, () => { pick(a.id).model = ''; keep(); again()(); }, true);
+  if (f.kind === 'limit') {
+    const other = on().find(x => x.id !== a.id && !r.out[x.id]), back = (S.usage.limits[a.id] || []).filter(l => l.percent >= 99 && l.resetsAt).map(l => l.resetsAt).sort().at(-1);
+    return [other ? b(`Use ${other.name} instead`, again({ mode: 'solo', solo: other.id }), true) : b('Connect another AI', drawConnect, true), b('Try again', again()), back ? h('span', { className: 'soft' }, `Resets ${new Date(back * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`) : null];
+  }
+  return b('Try again', again(), true);
 }
 
 const box = (...kids) => { $('box').classList.remove('wide'); delete $('box').dataset.is; $('box').replaceChildren(...kids.flat().filter(Boolean)); if (!$('box').open) $('box').showModal(); };
@@ -143,6 +168,7 @@ function drawOptions() {
   const warn = h('p', { className: 'bad', hidden: P.access !== 'run' }, 'They can run commands on your computer without asking you first. Use this only with projects you trust.');
   box(h('div', { className: 'top' }, h('h2', {}, 'Options'), closer()),
     h('label', { className: 'row pickrow' }, h('div', {}, h('h3', {}, 'Token saver'), h('p', {}, 'Set up in every AI automatically. Each one starts with only the tools it needs and rules for short, careful work. Off uses your own plugins and settings, and many more tokens.')), h('span', { className: 'sw', style: 'margin:0' }, h('input', { type: 'checkbox', id: 'saver', checked: P.saver, onchange: e => { P.saver = e.target.checked; keep(); draw(); } }), h('i'))),
+    'Notification' in window ? h('label', { className: 'row pickrow' }, h('div', {}, h('h3', {}, "Tell me when it's done"), h('p', {}, 'Shows a notification if you are looking at something else.')), h('span', { className: 'sw', style: 'margin:0' }, h('input', { type: 'checkbox', id: 'tell', checked: P.tell && Notification.permission === 'granted', onchange: async e => { const t = e.target; if (t.checked && await Notification.requestPermission() !== 'granted') { t.checked = false; t.closest('label').querySelector('p').textContent = "Your browser is blocking notifications for this page. Allow them in the page's settings."; } P.tell = t.checked; keep(); } }), h('i'))) : null,
     P.mode !== 'solo' ? field('max', 'Most helpers it may use', h('input', { type: 'number', min: 1, max: 16, value: P.helpers, onchange: e => { P.helpers = +e.target.value || 3; keep(); } }), 'More helpers use more of your plans.') : null,
     field('access', 'What they may do', choose([['edit', 'Edit files'], ['run', 'Edit files and run commands']], P.access, v => { P.access = v; warn.hidden = v !== 'run'; })), warn);
 }
@@ -170,21 +196,31 @@ async function drawFolders(at) {
     h('button', { type: 'button', className: 'main', onclick: () => { setFolder(f.at); $('box').close(); } }, 'Use this folder'));
 }
 
-$('connect').onclick = drawConnect; $('browse').onclick = () => drawFolders(folder); $('more').onclick = drawOptions;
+const when = t => { const d = new Date(t), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5); return days < 1 ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : days === 1 ? 'Yesterday' : d.toLocaleDateString([], { month: 'short', day: 'numeric' }); };
+async function drawPast() {
+  let list; try { list = await call('history'); } catch (e) { return problem(e.message); }
+  const bad = h('p', { className: 'bad', role: 'alert' });
+  box(h('div', { className: 'top' }, h('h2', {}, 'Past tasks'), closer()), h('div', { className: 'list past' }, list.map(t => h('button', { type: 'button', title: t.folder, onclick: async () => { try { await call('open', { id: t.id }); $('box').close(); setTimeout(() => $('res')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 400); } catch (e) { bad.textContent = e.message; } } },
+    h('b', {}, t.task), h('span', {}, `${when(t.started)}. ${busy() && S.run.id === t.id ? 'Working on it' : ENDED[t.status] || 'Stopped'}${t.files ? `, ${t.files} ${t.files === 1 ? 'file' : 'files'}` : ''}`)))), h('p', { className: 'soft small' }, 'Huddle keeps your last 30.'), bad);
+}
+$('past').onclick = drawPast; $('connect').onclick = drawConnect; $('browse').onclick = () => drawFolders(folder); $('more').onclick = drawOptions;
 document.querySelector(`[name=mode][value=${HELP[P.mode] ? P.mode : 'auto'}]`).checked = true; P.mode = HELP[P.mode] ? P.mode : 'auto'; P.access = 'edit';
 $('modes').onchange = e => { P.mode = e.target.value; keep(); ink(); draw(); };
 $('task').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !busy()) $('ask').requestSubmit(); };
+function begin(what, over = {}) {
+  problem(''); const ais = {}; for (const a of on()) { const p = pick(a.id); ais[a.id] = { on: p.on !== false, model: p.model, count: p.count }; }
+  return call('start', { ...what, options: { mode: P.mode, solo: P.solo, lead: P.lead, maxHelpers: P.helpers, saver: P.saver, access: P.access, ais, ...over } }).catch(x => problem(x.message));
+}
 $('ask').onsubmit = e => {
   e.preventDefault(); problem('');
   if (busy()) return call('stop').catch(x => problem(x.message));
-  const ais = {}; for (const a of on()) { const p = pick(a.id); ais[a.id] = { on: p.on !== false, model: p.model, count: p.count }; }
-  call('start', { task: $('task').value, folder, options: { mode: P.mode, solo: P.solo, lead: P.lead, maxHelpers: P.helpers, saver: P.saver, access: P.access, ais } }).catch(x => { problem(x.message); if (!$('task').value.trim()) $('task').focus(); });
+  begin({ task: $('task').value, folder }).then(() => { if (!$('task').value.trim()) $('task').focus(); });
 };
 $('box').onclick = e => { if (e.target === $('box')) $('box').close(); };
 new ResizeObserver(() => ink(true)).observe($('modes')); document.fonts?.ready.then(() => ink(true));
 
 function draw() {
-  $('demo').hidden = !S.demo;
+  $('demo').hidden = !S.demo; $('past').hidden = !S.past;
   if (firstFolder && S.folder) { setFolder(P.from === S.folder && P.folder ? P.folder : S.folder); P.from = S.folder; keep(); firstFolder = false; drawRun.first = !!S.run?.ended; }
   drawBoxes(); drawRun();
   // Keep the connect window up to date while something installs or signs in.

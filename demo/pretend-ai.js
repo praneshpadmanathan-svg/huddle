@@ -29,8 +29,13 @@ const json = o => end('```json\n' + JSON.stringify(o) + '\n```');
 const task = (id, title, who, instructions, after = []) => ({ id, title, who, instructions, after });
 const page = body => `<!doctype html>\n<html lang="en">\n<head>\n  <meta charset="utf-8">\n  <title>Study timer</title>\n  <link rel="stylesheet" href="style.css">\n</head>\n<body>\n${body}\n  <script src="timer.js"></script>\n</body>\n</html>\n`;
 
+const later = prompt.includes('This continues earlier work');
+if (process.env.HUDDLE_FAKE_FAIL) die(process.env.HUDDLE_FAKE_FAIL);
 const split = prompt.match(/Who can take a part: (.+)\.$/m)?.[1];
-if (prompt.includes('Split this task between AI helpers') || (split && !/\bone line\b/i.test(prompt.split('Work in the current folder')[0]))) {
+if (later && !prompt.includes('Check that the parts') && !prompt.includes('Split this task')) {
+  await wait(1); say('Reading what was made'); await wait(3);
+  const css = fs.existsSync('style.css') ? fs.readFileSync('style.css', 'utf8') : ''; edit('style.css', `${css}#start { font-size: 28px; }\n`); await wait(1); end('This is a demo, so no real AI was used. The start button is bigger now.');
+} else if (prompt.includes('Split this task between AI helpers') || (split && !/\bone line\b/i.test(prompt.split('Work in the current folder')[0]))) {
   say('Looking at the project'); await wait(2.5);
   const names = split ? split.split(', ') : [...prompt.matchAll(/^- ((?:Claude|ChatGPT|Gemini|Grok)(?: \d)?)[.,]/gm)].map(m => m[1]);
   const jobs = [['page', 'Build the page', 'Make index.html.'], ['timer', 'Write the timer logic', 'Make timer.js.'], ['look', 'Design the look', 'Make style.css.'], ['guide', 'Write the guide', 'Update README.md.']];

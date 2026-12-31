@@ -26,9 +26,9 @@ export function readKey(home) {
 export async function serve({ home, folder, port = 4180, demo = false }) {
   const config = new Config(home);
   const key = readKey(home), usage = new Usage(home), listeners = new Set(), watching = {};
-  let ais = AI_IDS.map(id => ({ id, checking: true })), run = demo ? null : Run.last(home, usage), queued = false; const setup = {};
+  let ais = AI_IDS.map(id => ({ id, checking: true })), run = demo ? null : Run.last(home, usage), queued = false, past = Run.ids(home).length > 0; const setup = {};
 
-  const snapshot = () => JSON.stringify({ demo, folder, ais: ais.map(a => ({ ...a, ...setup[a.id] })), run: run?.view() || null, usage: usage.summary(run?.id) });
+  const snapshot = () => JSON.stringify({ demo, folder, past, ais: ais.map(a => ({ ...a, ...setup[a.id] })), run: run?.view() || null, usage: usage.summary(run?.id) });
   const push = () => { if (queued) return; queued = true; setTimeout(() => { queued = false; const s = `data: ${snapshot()}\n\n`; for (const r of listeners) r.write(s); }, 200); };
   const limits = id => readLimits(id).then(l => { l.forEach(x => usage.setLimit(id, x)); push(); }).catch(() => {});
   const check = async () => { ais = (await Promise.all(AI_IDS.map(checkOne))).map(a => config.mark(a)); push(); ais.filter(a => a.connected).forEach(a => limits(a.id)); return ais; };
@@ -37,14 +37,23 @@ export async function serve({ home, folder, port = 4180, demo = false }) {
 
   const api = {
     'POST /api/ping': async () => ({ huddle: true }),
-    'POST /api/clear': async () => { if (active()) throw new Error('Stop the task first.'); run = null; push(); return {}; },
+    'POST /api/clear': async () => { if (active()) throw new Error('Stop the task first.'); if (run) { run.cleared = true; run.keep(); } run = null; push(); return {}; },
+    'POST /api/history': async () => Run.history(home),
+    'POST /api/open': async b => {
+      if (active()) throw new Error('Wait for the task to finish, or stop it first.');
+      if (b.id !== run?.id) { const r = Run.load(home, usage, String(b.id)); r.cleared = false; r.on('change', push); run = r; }
+      push(); return {};
+    },
     'POST /api/check': check,
     'POST /api/start': async b => {
       if (active()) throw new Error('A task is already running. Stop it first.');
       const ready = ais.filter(a => a.connected).map(a => a.id);
-      run = new Run({ task: b.task, folder: b.folder, options: readOptions(b.options, ready), home, usage, models: Object.fromEntries(ais.map(a => [a.id, a.models || []])) });
-      folder = run.folder; run.on('change', push);
-      run.go().then(() => new Set(run.nodes.map(n => n.ai)).forEach(limits)); push();
+      // A follow-up builds on the open result. Trying again starts from the same place the first try did.
+      if ((b.follow || b.again) && run?.id !== (b.follow || b.again)) throw new Error('Open that task again first.');
+      const old = run, from = b.follow ? old : b.again && old.parent ? Run.load(home, usage, old.parent) : null;
+      run = new Run({ task: b.again ? old.task : b.task, from, folder: b.follow || b.again ? old.folder : b.folder, options: readOptions(b.options, ready), home, usage, models: Object.fromEntries(ais.map(a => [a.id, a.models || []])) });
+      folder = run.folder; past = true; run.on('change', push);
+      const mine = run; mine.go().then(() => { new Set(mine.nodes.map(n => n.ai)).forEach(limits); Run.tidy(home, mine.id); }); push();
       return { id: run.id };
     },
     'POST /api/connect': async b => { config.connect(b.id, b.on); ais = ais.map(a => config.mark(a)); if (b.on) limits(b.id); push(); return {}; },

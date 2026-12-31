@@ -2,7 +2,7 @@
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
-import { PROVIDERS, AI_IDS, runAI, isLimit, isLogin } from './providers.js';
+import { PROVIDERS, AI_IDS, runAI, isLimit, isLogin, isModel } from './providers.js';
 import { Workspace, checkFolder } from './workspace.js';
 import * as say from './prompts.js';
 
@@ -30,22 +30,36 @@ export function readOptions(o = {}, ready = []) {
   };
 }
 
+// A failure in plain words. `kind` tells the page which button would fix it.
+const why = (error, { ai, model }) => {
+  const name = PROVIDERS[ai].name;
+  if (isLimit(error)) return { kind: 'limit', ai, text: `${name} has reached its usage limit.` };
+  if (model && isModel(error)) return { kind: 'model', ai, text: `${name} can't use the model "${model}".` };
+  if (isLogin(error)) return { kind: 'login', ai, text: `${name} needs you to sign in again.` };
+  return { kind: 'other', ai, text: error };
+};
+const KEEP = 30, FIELDS = ['status', 'started', 'ended', 'summary', 'answer', 'error', 'files', 'diff', 'fix'];
+
 export class Run extends EventEmitter {
-  constructor({ task, folder, options, home, usage, models = {} }) {
+  constructor({ task, folder, options, home, usage, models = {}, from = null }) {
     super();
     this.task = String(task || '').trim();
     if (!this.task) throw new Error('Write what you want done first.');
     this.folder = checkFolder(folder); this.o = options; this.usage = usage; this.models = models;
+    this.from = from; this.parent = from?.id;
+    if (from) this.before = { task: [from.before?.task, from.task].filter(Boolean).join('\nThen: ').slice(-1200), answer: from.state.answer.slice(0, 800) };
     this.id = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + Math.random().toString(36).slice(2, 5);
     this.dir = path.join(home, 'runs', this.id);
     this.ws = new Workspace(this.folder, this.dir);
     this.stopper = new AbortController();
     this.out = {}; this.nodes = []; this.notes = []; this.live = new Map(); this.seq = 0;
-    this.state = { status: 'preparing', started: Date.now(), ended: null, summary: '', answer: '', error: '', files: [], diff: '' };
+    this.state = { status: 'preparing', started: Date.now(), ended: null, summary: '', answer: '', error: '', files: [], diff: '', fix: null };
   }
+  // What the AIs are told to do. A follow-up brings a short reminder, not the whole earlier conversation.
+  get brief() { const b = this.before; return b ? `${this.task}\n\nThis continues earlier work in this folder.\nAsked before: ${b.task}\nResult: ${b.answer || 'Done.'}` : this.task; }
   view() {
     const { mode, lead } = this.o;
-    return { id: this.id, task: this.task, folder: this.folder, mode, lead, ...this.state, nodes: this.nodes, notes: this.notes, out: this.out };
+    return { id: this.id, task: this.task, folder: this.folder, mode, lead, before: this.before, parent: this.parent, ...this.state, nodes: this.nodes, notes: this.notes, out: this.out };
   }
   set(p) { Object.assign(this.state, p); this.changed(); }
   changed() { this.emit('change'); }
@@ -94,9 +108,10 @@ export class Run extends EventEmitter {
       const name = PROVIDERS[node.ai].name;
       if (isLimit(r.error)) this.out[node.ai] = 'Hit its usage limit';
       else if (isLogin(r.error)) this.out[node.ai] = 'Needs you to sign in';
+      this.problem = why(r.error, node);
       const next = AI_IDS.find(id => !tried.has(id) && this.o.ais[id].on && !this.out[id]);
-      if (this.o.mode === 'solo' || !next) throw new Error(r.error);
-      node.says.push(`${name} stopped (${r.error}). ${PROVIDERS[next].name} is taking over.`);
+      if (this.o.mode === 'solo' || !next) throw new Error(this.problem.text);
+      node.says.push(`${name} stopped (${this.problem.text}). ${PROVIDERS[next].name} is taking over.`);
       Object.assign(node, { ai: next, who: `${PROVIDERS[next].name} (for ${node.who.split(' (')[0]})`, model: this.o.ais[next].model, effort: this.o.ais[next].effort });
     }
   }
@@ -136,10 +151,10 @@ export class Run extends EventEmitter {
       dir = await this.ws.branch(node.id);
       this.live.set(node, { dir, read: 0 }); this.board();
       const alone = this.o.mode === 'solo' || !!node.first, others = this.seats.filter(x => !this.out[x.ai]);
-      const split = node.first && this.o.maxHelpers > 1 && { max: this.o.maxHelpers, team: others.map(x => x.who).join(', ') };
+      const split = node.first && !this.before && this.o.maxHelpers > 1 && { max: this.o.maxHelpers, team: others.map(x => x.who).join(', ') };
       const tasks = this.nodes.filter(n => n.kind === 'work');
       const done = tasks.filter(n => n.status === 'done' || n.status === 'failed');
-      const text = await this.ask(node, () => say.helperPrompt({ task: this.task, me: node, tasks, done, access: this.o.access, alone, split }), dir, this.o.access);
+      const text = await this.ask(node, () => say.helperPrompt({ task: this.brief, me: node, tasks, done, access: this.o.access, alone, split }), dir, this.o.access);
       this.board(); this.live.delete(node);
       // The first AI may hand back a split instead of doing the work. That costs nothing extra when it doesn't.
       const plan = split && say.readJson(text, 'tasks');
@@ -199,7 +214,7 @@ export class Run extends EventEmitter {
     const node = this.leadNode('plan', 'Split up the task', 0);
     let nodes = [];
     try {
-      const { json } = await this.askJson(node, say.planPrompt({ task: this.task, team: this.teamText(), list: await this.ws.list() }), this.ws.main, 'tasks');
+      const { json } = await this.askJson(node, say.planPrompt({ task: this.brief, team: this.teamText(), list: await this.ws.list() }), this.ws.main, 'tasks');
       nodes = this.addTasks(json?.tasks, 1, room);
       this.set({ summary: String(json?.summary || '') });
       this.finish(node, 'done', { report: this.state.summary });
@@ -218,7 +233,7 @@ export class Run extends EventEmitter {
   async go() {
     const timer = setInterval(() => this.board(), 1500);
     try {
-      await this.ws.create();
+      await this.ws.create(this.from?.state.status === 'ready' ? this.from.ws : null); this.from = null; this.keep();
       const works = () => this.nodes.filter(n => n.kind === 'work');
       if (this.o.mode === 'solo') {
         const a = this.o.ais[this.o.solo];
@@ -242,7 +257,7 @@ export class Run extends EventEmitter {
           const left = (this.o.mode === 'team' ? room + this.seats.length : room) - works().length, last = round >= this.o.maxRounds;
           const node = this.leadNode('check', 'Check it all together', round);
           try {
-            const { json, text } = await this.askJson(node, say.reviewPrompt({ task: this.task, tasks: works(), changes: await this.ws.changes(), team: this.teamText(), left, last }), this.ws.main, 'done');
+            const { json, text } = await this.askJson(node, say.reviewPrompt({ task: this.brief, tasks: works(), changes: await this.ws.changes(), team: this.teamText(), left, last }), this.ws.main, 'done');
             batch = json && json.done === false && !last ? this.addTasks(json.tasks, round + 1, Math.min(left, 2)) : [];
             this.finish(node, 'done', { report: batch.length ? `Added ${batch.length} more ${batch.length === 1 ? 'helper' : 'helpers'}` : 'Done' });
             this.set({ answer: String(json?.answer || (json ? '' : text)) });
@@ -251,29 +266,39 @@ export class Run extends EventEmitter {
       }
       const good = works().filter(n => n.status === 'done'), d = await this.ws.diff();
       const stopped = this.stopper.signal.aborted;
-      if (!good.length) return this.set({ status: stopped ? 'stopped' : 'failed', error: stopped ? '' : works().find(n => n.error)?.error || 'No helper finished.' });
+      if (!good.length) return this.set({ status: stopped ? 'stopped' : 'failed', fix: stopped ? null : this.problem, error: stopped ? '' : works().find(n => n.error)?.error || 'No helper finished.' });
       const answer = this.state.answer || (good.length === 1 ? good[0].report : good.map(n => `${n.title}: ${n.report}`).join('\n\n'));
       this.set({ status: d.files.length ? 'ready' : 'answered', answer, files: d.files, diff: d.text, error: stopped ? 'Stopped early. This is what was finished.' : '' });
     } catch (e) {
       const stopped = this.stopper.signal.aborted;
-      this.set({ status: stopped ? 'stopped' : 'failed', error: stopped ? '' : e.message });
+      this.set({ status: stopped ? 'stopped' : 'failed', fix: stopped ? null : this.problem, error: stopped ? '' : e.message });
     } finally {
       clearInterval(timer);
       this.set({ ended: Date.now() });
       this.keep();
+      if (this.state.status === 'ready' || this.state.status === 'answered') await this.ws.tidy().catch(() => {});
     }
   }
 
   // Saved so a finished task is still there after Huddle is closed and opened again.
-  keep() { try { fs.writeFileSync(path.join(this.dir, 'run.json'), JSON.stringify({ ...this.view(), base: this.ws.base, o: this.o })); } catch { /* history is optional */ } }
-  static last(home, usage) {
-    try {
-      const dir = path.join(home, 'runs'), id = fs.readdirSync(dir).sort().reverse().find(d => fs.existsSync(path.join(dir, d, 'run.json')));
-      const v = JSON.parse(fs.readFileSync(path.join(dir, id, 'run.json'), 'utf8')), run = new Run({ task: v.task, folder: v.folder, options: v.o, home, usage });
-      Object.assign(run, { id, dir: path.join(dir, id), nodes: v.nodes, notes: v.notes, out: v.out, ws: new Workspace(run.folder, path.join(dir, id)) }); run.ws.base = v.base;
-      const { status, started, ended, summary, answer, error, files, diff } = v; run.state = { status, started, ended, summary, answer, error, files, diff }; return run;
-    } catch { return null; }
+  keep() { try { fs.writeFileSync(path.join(this.dir, 'run.json'), JSON.stringify({ ...this.view(), base: this.ws.base, o: this.o, cleared: this.cleared })); } catch { /* history is optional */ } }
+  static ids(home) { try { return fs.readdirSync(path.join(home, 'runs')).filter(d => /^\w+$/.test(d) && fs.existsSync(path.join(home, 'runs', d, 'run.json'))).sort().reverse(); } catch { return []; } }
+  static read(home, id) { return JSON.parse(fs.readFileSync(path.join(home, 'runs', id, 'run.json'), 'utf8')); }
+  static load(home, usage, id) {
+    if (!Run.ids(home).includes(id)) throw new Error('That task is no longer saved.');
+    const v = Run.read(home, id), run = new Run({ task: v.task, folder: v.folder, options: v.o, home, usage }), dir = path.join(home, 'runs', id);
+    Object.assign(run, { id, dir, nodes: v.nodes, notes: v.notes, out: v.out, before: v.before, parent: v.parent, cleared: v.cleared, ws: new Workspace(run.folder, dir) }); run.ws.base = v.base;
+    run.state = Object.fromEntries(FIELDS.map(k => [k, v[k]]));
+    if (!v.ended) Object.assign(run.state, { status: 'stopped', ended: fs.statSync(path.join(dir, 'run.json')).mtimeMs, error: 'Huddle was closed before this finished.' });
+    return run;
   }
+  // What to show when Huddle opens: the newest task, unless the person cleared it.
+  static last(home, usage) { try { const r = Run.load(home, usage, Run.ids(home)[0]); return r.cleared ? null : r; } catch { return null; } }
+  static history(home) {
+    return Run.ids(home).flatMap(id => { try { const v = Run.read(home, id); return [{ id, task: v.task, started: v.started, status: v.ended ? v.status : 'stopped', files: v.files.length, folder: v.folder }]; } catch { return []; } });
+  }
+  // Old copies would fill the disk, so only the newest are kept.
+  static tidy(home, not) { for (const id of Run.ids(home).slice(KEEP)) if (id !== not) try { fs.rmSync(path.join(home, 'runs', id), { recursive: true, force: true }); } catch { /* next time */ } }
 
   async apply() {
     if (this.state.status !== 'ready') throw new Error('There is nothing to apply.');

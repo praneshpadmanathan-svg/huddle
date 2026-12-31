@@ -38,6 +38,8 @@ huddle add Aider "aider --yes --message-file {prompt_file}"
 
 To see it work first, add `demo` to the end of the command. The demo uses pretend AIs and needs no login.
 
+When a task is finished, type into **Ask for a change** to keep building on it. You don't have to put it in your folder first. The clock button opens your past tasks, where you can still use or undo a result.
+
 Leaving is fine. Your task, models and last result are still there when you come back, even after closing Huddle. While its window is open, work keeps going with the page closed.
 
 ## Tokens
@@ -77,7 +79,7 @@ Several AIs use several times the tokens. A helper that is stopped partway may n
 - If you edit a file while they work, Huddle won't overwrite it.
 - Files your `.gitignore` skips are not copied. Neither are `node_modules`, `.env` files, `.pem` or `.key` files.
 - By default the AIs edit files. Codex can also run commands inside its own sandbox. Letting the others run commands is a separate choice, because they then do it without asking you.
-- Copies stay in `~/.huddle/runs`. Delete them whenever you like.
+- Copies stay in `~/.huddle/runs`. Huddle keeps the last 30 tasks and removes older ones. You can delete them sooner.
 - Your task and project files go to the AI companies you connect, just as when you use their apps directly.
 
 ## In the terminal

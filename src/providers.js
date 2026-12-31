@@ -251,6 +251,7 @@ export async function checkOne(id) {
 export const readLimits = async id => (process.env.HUDDLE_FAKE || !PROVIDERS[id].limits || !findBin(id) ? [] : PROVIDERS[id].limits(findBin(id)));
 
 export const isLimit = m => /rate.?limit|usage limit|limit reached|quota|\b429\b|exhausted|out of credits|too many requests/i.test(m || '');
+export const isModel = m => /\bmodel\b/i.test(m || '') && /not (be )?(found|exist|support|available|valid)|does ?n.t exist|do(es)? not (exist|have access)|unknown|invalid|unsupported|unrecognized|no access|may not exist/i.test(m);
 export const isLogin = m => /not (signed|logged) in|isn't signed in|authenticat|log ?in\b|api key|auth method|unauthorized|\b401\b/i.test(m || '');
 
 // Runs one AI once. Resolves to { ok, text, error, usage } and never throws.

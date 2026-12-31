@@ -13,13 +13,11 @@ START EACH RUN LIKE THIS
 THE LIST, IN ORDER
 1. Bugs. Run `node bin/huddle.js demo` and use it like a new user who is impatient: start, stop, leave the page, come back, refresh, change models, change folder, undo, close it and open it again. Fix what breaks or confuses.
 2. Fewer tokens. See TOKENS below.
-3. A failed AI should say what went wrong and offer one button that fixes it: sign in, update, or use another AI.
-4. Past tasks: a short list to reopen an earlier result, with Put it in my folder and Undo still working.
-5. Follow-ups: type a change to the last result without explaining the task again.
-6. A quiet browser notification when a task finishes while the page is in the background.
-7. Drop files or a screenshot onto the task box.
-8. Look at the changes in one file before putting it in the folder.
-9. When the list is finished, add your own ideas. Write each in .sleepytoken/NOTES.md with who it helps and why. Build it only if someone would miss it once it was gone.
+3. Try the newer parts hard and fix what breaks: follow-ups (Ask for a change), past tasks, Try again, the buttons on a failed task, and the notification in Options.
+4. Drop files or a screenshot onto the task box.
+5. If an AI in a team is signed out or out of usage, show it on that AI's box with one button that helps.
+6. Accessibility: do everything with only a keyboard, and check that text is easy to read in light and dark.
+7. When the list is finished, add your own ideas. Write each in .sleepytoken/NOTES.md with who it helps and why. Build it only if someone would miss it once it was gone.
 
 TOKENS
 Using Huddle for a simple task must cost about the same as using one AI directly.

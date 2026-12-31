@@ -42,12 +42,17 @@ export class Workspace {
   }
   g(...args) { return git([`--git-dir=${this.store}`, ...args]); }
 
-  async create() {
+  // A follow-up starts from the earlier result, so nothing has to be put in the folder first.
+  async create(from) {
     fs.mkdirSync(this.dir, { recursive: true });
     await git(['init', '-q', '--bare', '--object-format=sha1', this.store]);
     fs.mkdirSync(path.join(this.store, 'info'), { recursive: true });
     fs.writeFileSync(path.join(this.store, 'info', 'exclude'), SKIP.join('\n') + '\n');
     fs.writeFileSync(path.join(this.store, 'info', 'attributes'), '* -text -filter -ident -working-tree-encoding\n');
+    if (from) {
+      await this.g('fetch', '-q', '--no-tags', from.store, 'result:refs/heads/result'); this.base = from.base;
+      await this.g('worktree', 'add', '-q', this.main, 'result'); return;
+    }
     const w = [`--git-dir=${this.store}`, `--work-tree=${this.folder}`];
     await git([...w, 'add', '-A'], { cwd: this.folder });
     const tree = await git([...w, 'write-tree'], { cwd: this.folder });
@@ -114,6 +119,9 @@ export class Workspace {
     const text = (await this.diff()).text.split(/^(?=diff --git )/m).filter(c => !JUNK.test(c.slice(0, c.indexOf('\n')))).join('');
     return text.length > limit ? `${text.slice(0, limit)}\n(The rest is cut off. Say in your answer that it wasn't checked.)` : text;
   }
+
+  // The helpers' own copies aren't needed once their work is combined.
+  async tidy() { fs.rmSync(path.join(this.dir, 'helpers'), { recursive: true, force: true, maxRetries: 3 }); await this.g('worktree', 'prune'); }
 
   async diff() {
     const nums = await this.g('diff', '--numstat', '--no-renames', '-z', this.base, 'result');
