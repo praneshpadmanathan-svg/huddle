@@ -1,0 +1,15 @@
+name: Temporary AI checks
+on: { push: { branches: [debug/ais] } }
+permissions: { contents: read }
+jobs:
+  real:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, windows-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node test/real-run.mjs
+      - if: always()
+        run: node test/probe.mjs
