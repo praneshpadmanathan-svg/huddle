@@ -283,7 +283,12 @@ export class Run extends EventEmitter {
   // Saved so a finished task is still there after Huddle is closed and opened again.
   keep() { try { fs.writeFileSync(path.join(this.dir, 'run.json'), JSON.stringify({ ...this.view(), base: this.ws.base, o: this.o, cleared: this.cleared })); } catch { /* history is optional */ } }
   static ids(home) { try { return fs.readdirSync(path.join(home, 'runs')).filter(d => /^\w+$/.test(d) && fs.existsSync(path.join(home, 'runs', d, 'run.json'))).sort().reverse(); } catch { return []; } }
-  static read(home, id) { return JSON.parse(fs.readFileSync(path.join(home, 'runs', id, 'run.json'), 'utf8')); }
+  // The first versions saved less, and a file can be damaged. Those can't be opened again, so they are treated as not there.
+  static read(home, id) {
+    const v = JSON.parse(fs.readFileSync(path.join(home, 'runs', id, 'run.json'), 'utf8'));
+    if (!v?.o?.ais || !Array.isArray(v.nodes) || !Array.isArray(v.files) || typeof v.task !== 'string' || !v.folder) throw new Error('This task was saved by an older Huddle and can\'t be opened.');
+    return { ...v, notes: v.notes || [], out: v.out || {}, answer: v.answer || '', diff: v.diff || '', error: v.error || '' };
+  }
   static load(home, usage, id) {
     if (!Run.ids(home).includes(id)) throw new Error('That task is no longer saved.');
     const v = Run.read(home, id), run = new Run({ task: v.task, folder: v.folder, options: v.o, home, usage }), dir = path.join(home, 'runs', id);
@@ -293,7 +298,7 @@ export class Run extends EventEmitter {
     return run;
   }
   // What to show when Huddle opens: the newest task, unless the person cleared it.
-  static last(home, usage) { try { const r = Run.load(home, usage, Run.ids(home)[0]); return r.cleared ? null : r; } catch { return null; } }
+  static last(home, usage) { try { const r = Run.load(home, usage, Run.ids(home)[0]); r.view(); return r.cleared ? null : r; } catch { return null; } }
   static history(home) {
     return Run.ids(home).flatMap(id => { try { const v = Run.read(home, id); return [{ id, task: v.task, started: v.started, status: v.ended ? v.status : 'stopped', files: v.files.length, folder: v.folder }]; } catch { return []; } });
   }

@@ -31,7 +31,7 @@ export function readKey(home) {
 export async function serve({ home, folder, port = 4180, demo = false, version = '', quit = null }) {
   const config = new Config(home);
   const key = readKey(home), usage = new Usage(home), listeners = new Set(), watching = {};
-  let ais = AI_IDS.map(id => ({ id, name: PROVIDERS[id].name, checking: true })), run = demo ? null : Run.last(home, usage), queued = false, past = Run.ids(home).length > 0, restart = null; const boot = crypto.randomUUID(); const setup = {};
+  let ais = AI_IDS.map(id => ({ id, name: PROVIDERS[id].name, checking: true })), run = demo ? null : Run.last(home, usage), queued = false, past = Run.history(home).length > 0, restart = null; const boot = crypto.randomUUID(); const setup = {};
 
   const snapshot = () => JSON.stringify({ demo, folder, past, boot, update: !!restart, ais: ais.map(a => ({ ...a, ...setup[a.id] })), run: run?.view() || null, usage: usage.summary(run?.id) });
   const push = () => { if (queued) return; queued = true; setTimeout(() => { queued = false; const s = `data: ${snapshot()}\n\n`; for (const r of listeners) r.write(s); }, 200); };

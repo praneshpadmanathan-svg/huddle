@@ -305,3 +305,18 @@ test('past tasks: listed newest first, cleared ones stay cleared, cut-off ones s
   for (let i = 10; i < 45; i++) { const d = path.join(home, 'runs', `100000000000${i}abc`); fs.mkdirSync(d); fs.writeFileSync(path.join(d, 'run.json'), '{}'); }
   Run.tidy(home, run.id); assert.equal(Run.ids(home).length, 30); assert.ok(fs.existsSync(folder));
 });
+
+test('a task saved by the first version, or a damaged one, never stops Huddle from opening', async () => {
+  const home = temp(), folder = path.join(home, 'p'); fs.mkdirSync(folder);
+  // Exactly what the first version wrote: no options and no starting point.
+  const first = { id: '20261231063141iam', task: 'hello there', folder, mode: 'auto', lead: 'claude', status: 'answered', started: 1, ended: 2, summary: '', answer: 'Hi', error: '', files: [], diff: '', nodes: [{ id: '1', kind: 'work', ai: 'claude', status: 'done', says: [], files: [], usage: [] }], notes: [], out: {} };
+  for (const text of [JSON.stringify(first), '{}', 'null', '[]', '{"o":{}}', '', '{"task":', JSON.stringify({ ...first, o: { mode: 'auto', ais: {} }, nodes: null })]) {
+    const dir = path.join(home, 'runs', first.id); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'run.json'), text);
+    const s = await serve({ home, folder, port: 0 }), at = s.url.split('/#')[0];
+    try {
+      const r = await fetch(`${at}/api/live`, { headers: { 'x-huddle-key': s.key }, signal: AbortSignal.timeout(4000) }), { value } = await r.body.getReader().read();
+      assert.equal(JSON.parse(Buffer.from(value).toString().slice(6)).run, null, text);
+      const list = await fetch(`${at}/api/history`, { method: 'POST', headers: { 'x-huddle-key': s.key }, body: '{}' }); assert.deepEqual(await list.json(), []);
+    } finally { s.stop(); }
+  }
+});
