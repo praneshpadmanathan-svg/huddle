@@ -26,6 +26,15 @@ const WINDOW = { five_hour: '5-hour limit', seven_day: 'Weekly limit', seven_day
 // Parts of Codex that Huddle never uses.
 const EXTRAS = ['apps', 'plugins', 'goals', 'browser_use', 'computer_use', 'image_generation', 'multi_agent', 'tool_suggest', 'collaboration_modes', 'view_image', 'in_app_browser', 'sleep_tool'];
 
+// On Windows, Codex can only look and never write until one of its two sandboxes is chosen. This one needs no admin rights.
+// Someone who already chose one keeps it.
+const CODEX_HOME = () => process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+export function codexSandbox(win = process.platform === 'win32') {
+  if (!win) return [];
+  try { if (/^\s*windows\.sandbox\s*=|^\s*\[windows\][^[]*^\s*sandbox\s*=/m.test(fs.readFileSync(path.join(CODEX_HOME(), 'config.toml'), 'utf8'))) return []; } catch { /* no settings yet */ }
+  return ['-c', 'windows.sandbox=unelevated'];
+}
+
 export const PROVIDERS = {
   claude: {
     name: 'Claude', app: 'Claude Code', bin: 'claude', pkg: '@anthropic-ai/claude-code', login: ['auth', 'login'], planNote: 'Uses your Claude plan. Needs a paid one',
@@ -67,7 +76,7 @@ export const PROVIDERS = {
     efforts: ['low', 'medium', 'high', 'xhigh'],
     models: [],
     args({ model, effort, access, rules }) {
-      const a = ['exec', '--json', '--skip-git-repo-check', '--sandbox', access === 'read' || access === 'none' ? 'read-only' : 'workspace-write'];
+      const a = ['exec', '--json', '--skip-git-repo-check', '--sandbox', access === 'read' || access === 'none' ? 'read-only' : 'workspace-write', ...codexSandbox()];
       if (rules) a.push('--no-subagents', '--web-search', 'disabled', ...EXTRAS.flatMap(f => ['--disable', f]), ...(access === 'none' ? ['--disable', 'shell_tool'] : []), '-c', `model_instructions_file=${rules.replaceAll('\\', '/')}`, '-c', 'skills.bundled.enabled=false', '-c', 'include_permissions_instructions=false');
       if (model) a.push('--model', model);
       if (effort) a.push('--effort', effort);
