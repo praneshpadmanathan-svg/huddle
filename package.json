@@ -4,7 +4,7 @@
   "description": "All the AIs you connect, working on one task together, on your computer, with the logins you already have.",
   "type": "module",
   "bin": { "huddle": "bin/huddle.js" },
-  "files": ["bin", "src", "public", "demo"],
+  "files": ["bin", "src", "public", "demo", "web/Start-Huddle.cmd"],
   "scripts": { "start": "node bin/huddle.js", "demo": "node bin/huddle.js demo", "test": "node --test test/*.test.js" },
   "engines": { "node": ">=20" },
   "license": "MIT",

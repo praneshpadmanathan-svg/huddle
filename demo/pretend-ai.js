@@ -29,17 +29,17 @@ const json = o => end('```json\n' + JSON.stringify(o) + '\n```');
 const task = (id, title, who, instructions, after = []) => ({ id, title, who, instructions, after });
 const page = body => `<!doctype html>\n<html lang="en">\n<head>\n  <meta charset="utf-8">\n  <title>Study timer</title>\n  <link rel="stylesheet" href="style.css">\n</head>\n<body>\n${body}\n  <script src="timer.js"></script>\n</body>\n</html>\n`;
 
-if (prompt.startsWith('You are the lead') && prompt.includes('split the task')) {
+const split = prompt.match(/Who can take a part: (.+)\.$/m)?.[1];
+if (prompt.includes('Split this task between AI helpers') || (split && !/\bone line\b/i.test(prompt.split('Work in the current folder')[0]))) {
   say('Looking at the project'); await wait(2.5);
-  const names = [...prompt.matchAll(/^- ((?:Claude|ChatGPT|Gemini|Grok)(?: \d)?)[.,]/gm)].map(m => m[1]);
+  const names = split ? split.split(', ') : [...prompt.matchAll(/^- ((?:Claude|ChatGPT|Gemini|Grok)(?: \d)?)[.,]/gm)].map(m => m[1]);
   const jobs = [['page', 'Build the page', 'Make index.html.'], ['timer', 'Write the timer logic', 'Make timer.js.'], ['look', 'Design the look', 'Make style.css.'], ['guide', 'Write the guide', 'Update README.md.']];
-  if (/\bone line\b/i.test(prompt.split('## Who')[0])) json({ summary: 'Small enough for one helper.', tasks: [task('guide', 'Write the guide', names[0], 'Update README.md.')] });
-  else json({ summary: 'Four parts that can be built at the same time.', tasks: jobs.map(([id, title, ins], i) => task(id, title, names[i % names.length], ins)) });
-} else if (prompt.startsWith('You are the lead')) {
+  json({ summary: 'Four parts that can be built at the same time.', tasks: jobs.map(([id, title, ins], i) => task(id, title, names[i % names.length], ins)) });
+} else if (prompt.includes('Check that the parts fit together')) {
   say('Reading the combined work'); await wait(3);
-  if (fs.existsSync('test.html') || !fs.existsSync('timer.js') || prompt.includes('no more helpers')) json({ done: true, answer: 'This is a demo, so no real AI was used.\n\nThe team built a small study timer: a page, the timer code, the styling and a guide. Then a fifth helper was added to test it. Open index.html to use it.', tasks: [] });
+  if (fs.existsSync('test.html') || !fs.existsSync('timer.js') || prompt.includes('No more helpers')) json({ done: true, answer: 'This is a demo, so no real AI was used.\n\nThe team built a small study timer: a page, the timer code, the styling and a guide. Then a fifth helper was added to test it. Open index.html to use it.', tasks: [] });
   else json({ done: false, answer: '', tasks: [task('test', 'Test the timer', 'ChatGPT', 'Make test.html to check the timer.')] });
-} else if (prompt.startsWith('Two helpers changed')) {
+} else if (prompt.includes('Two helpers changed the same lines')) {
   await wait(1);
   for (const [, f] of prompt.matchAll(/^- (.+)$/gm)) fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(/^(<{7}|={7}|>{7}).*\n/gm, ''));
   end('Kept both changes.');

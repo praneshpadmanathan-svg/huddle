@@ -27,7 +27,7 @@ function make(options, task = 'Build a study timer') {
 const works = run => run.nodes.filter(n => n.kind === 'work');
 
 test('auto: plans, works together, then adds a helper', async () => {
-  const { run, folder, home } = make({ mode: 'auto' });
+  const { run, folder, home } = make({ mode: 'auto', maxHelpers: 6 });
   await run.go();
   assert.equal(run.state.status, 'ready', run.state.error);
   assert.equal(works(run).length, 5);
@@ -211,4 +211,42 @@ test('the sign-in window runs, even with awkward folder names', async () => {
   fs.writeFileSync(bin, win ? '@echo got %*\r\n' : '#!/bin/bash\necho got "$@"\n', { mode: 0o755 }); fs.writeFileSync(file, loginScript('Claude', bin, ['auth', 'login']), { mode: 0o755 });
   const out = win ? execFileSync('cmd.exe', ['/d', '/s', '/c', `""${file}""`], { input: '\r\n', encoding: 'utf8', windowsVerbatimArguments: true }) : execFileSync(file, { input: '\n', encoding: 'utf8' });
   assert.match(out, /got auth login/);
+});
+
+test('the token saver reaches every AI, and can be turned off', () => {
+  const rules = '/x y/_huddle/rules.md', a = (id, access, r = rules) => PROVIDERS[id].args({ access, rules: r }).join(' ');
+  assert.match(a('claude', 'edit'), /--safe-mode .*--system-prompt-file \/x y\/.*--tools=Read,Edit,Write,Glob,Grep .*--model sonnet/); assert.ok(!a('claude', 'edit').includes('Bash')); assert.match(a('claude', 'run'), /--allowedTools Bash,PowerShell/);
+  assert.match(a('claude', 'none'), /--tools=( |$)/); assert.match(a('codex', 'none'), /read-only .*--disable plugins .*model_instructions_file=\/x y\//); assert.match(a('grok', 'edit'), /--tools read_file,search_replace,write,grep,list_dir /);
+  for (const id of ['claude', 'codex', 'grok']) assert.ok(!a(id, 'edit', null).includes('rules.md'));
+});
+
+test('the check sees the changes but not lock files, and usage leaves out re-reads', async () => {
+  const home = temp(), folder = path.join(home, 'p'); fs.mkdirSync(folder); fs.writeFileSync(path.join(folder, 'a.txt'), 'one\n');
+  const ws = new Workspace(folder, path.join(home, 'w')); await ws.create(); assert.equal((await ws.list()).trim(), 'a.txt');
+  const d = await ws.branch('a'); fs.writeFileSync(path.join(d, 'a.txt'), 'two\n'); fs.writeFileSync(path.join(d, 'package-lock.json'), 'huge'); await ws.join(d, 'a', assert.fail);
+  const c = await ws.changes(); assert.match(c, /\+two/); assert.ok(!c.includes('huge'));
+  assert.match(await ws.changes(20), /cut off/);
+});
+
+test('auto adds no overhead: one ordinary request when one AI is enough', async () => {
+  const { run } = make({ mode: 'auto' }, 'Add one line to the readme');
+  await run.go(); assert.equal(run.nodes.length, 1); assert.equal(run.nodes[0].usage.length, 1);
+});
+
+test('a finished task is still there after a restart, and can still be applied and undone', async () => {
+  const { run, folder, home } = make({ mode: 'solo', solo: 'claude' }); await run.go();
+  const again = Run.last(home, new Usage(home)); assert.equal(again.id, run.id); assert.equal(again.view().status, 'ready');
+  const before = fs.readFileSync(path.join(folder, 'README.md'), 'utf8'); assert.ok((await again.apply()).ok); assert.notEqual(fs.readFileSync(path.join(folder, 'README.md'), 'utf8'), before);
+  const third = Run.last(home, new Usage(home)); assert.equal(third.view().status, 'applied'); assert.ok((await third.undo()).ok); assert.equal(fs.readFileSync(path.join(folder, 'README.md'), 'utf8'), before);
+});
+
+test('the page key stays the same between runs', async () => {
+  const home = temp(), a = await serve({ home, folder: home, port: 0 }); a.stop(); const b = await serve({ home, folder: home, port: 0 }); b.stop(); assert.equal(a.key, b.key);
+});
+
+test('Windows: the Open Huddle link is added and removed', { skip: process.platform !== 'win32' }, async () => {
+  const { register, unregister } = await import('../src/link.js'), { quick } = await import('../src/spawn.js'), home = temp();
+  const look = () => quick('reg.exe', ['query', 'HKCU\\Software\\Classes\\huddle\\shell\\open\\command', '/ve']);
+  await register(home); const r = await look(); assert.equal(r.code, 0, r.err); assert.ok(r.out.includes(`start "Huddle" /min "${path.join(home, 'Start-Huddle.cmd')}"`), r.out); assert.ok(!r.out.includes('%1'));
+  await unregister(); assert.notEqual((await look()).code, 0);
 });

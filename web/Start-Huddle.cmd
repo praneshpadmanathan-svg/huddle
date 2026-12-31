@@ -2,9 +2,10 @@
 chcp 65001 >nul
 title Huddle
 set "PATH=%PATH%;%ProgramFiles%\nodejs;%ProgramFiles%\Git\cmd;%LocalAppData%\Programs\Git\cmd"
+set "APP=%USERPROFILE%\.huddle\app\node_modules\huddle-ai\bin\huddle.js"
 echo.
 echo   Starting Huddle. It opens in your browser.
-echo   Keep this window open while you use it.
+echo   Keep this window open while you use it. You can minimize it.
 echo.
 where node >nul 2>nul || (
   echo   Huddle needs Node.js. Installing it now...
@@ -26,7 +27,11 @@ where git >nul 2>nul || (
   pause
   exit /b 1
 )
-call npx --yes github:praneshpadmanathan-svg/huddle --folder "%USERPROFILE%\Huddle"
-echo.
-echo   Huddle has stopped.
-pause
+if exist "%APP%" (
+  node "%APP%" --folder "%USERPROFILE%\Huddle"
+) else (
+  echo   Getting Huddle. The first time takes a minute...
+  call npx --yes github:praneshpadmanathan-svg/huddle --folder "%USERPROFILE%\Huddle"
+)
+if errorlevel 1 pause
+exit

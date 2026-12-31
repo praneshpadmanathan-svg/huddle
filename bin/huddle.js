@@ -14,6 +14,7 @@ const HELP = `Huddle: all the AIs you connect, working on one task together
   huddle check              See which AIs are connected
   huddle add NAME "command" Connect any other command-line AI
   huddle remove NAME        Take it out again
+  huddle unlink             Remove the website's Open Huddle link (Windows)
   huddle usage              See tokens used today and this week
   huddle run "your task"    Run a task here in the terminal
 
@@ -21,13 +22,14 @@ Options for run
   --mode auto|solo|team     auto: it decides how many AIs (default). solo: one. team: the ones you list
   --ai claude:opus:2,codex  Which AIs, with an optional model and how many
   --lead claude             Which AI plans and checks
-  --max 6                   Most helpers it may use
+  --max 3                   Most helpers it may use
+  --no-saver                Start each AI with your own full setup and plugins (uses many more tokens)
   --commands                Let the AIs run commands, not just edit files
   --yes                     Put the changes in your folder without asking
   --folder path             Work on another folder
   --no-open                 Don't open the browser`;
 
-const { values: v, positionals: [cmd = 'open', ...rest] } = parseArgs({ allowPositionals: true, options: { mode: { type: 'string' }, ai: { type: 'string' }, lead: { type: 'string' }, max: { type: 'string' }, commands: { type: 'boolean' }, yes: { type: 'boolean' }, folder: { type: 'string' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } });
+const { values: v, positionals: [cmd = 'open', ...rest] } = parseArgs({ allowPositionals: true, options: { mode: { type: 'string' }, ai: { type: 'string' }, lead: { type: 'string' }, max: { type: 'string' }, 'no-saver': { type: 'boolean' }, commands: { type: 'boolean' }, yes: { type: 'boolean' }, folder: { type: 'string' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } });
 if (v.help || cmd === 'help') { console.log(HELP); process.exit(0); }
 
 let home = process.env.HUDDLE_HOME || path.join(os.homedir(), '.huddle'), folder = path.resolve(v.folder || process.cwd());
@@ -47,17 +49,26 @@ const fail = m => { console.error(m); process.exit(1); };
 const everyone = async config => (await Promise.all(AI_IDS.map(checkOne))).map(a => config.mark(a));
 
 if (cmd === 'open' || cmd === 'demo') {
-  const { serve } = await import('../src/server.js');
+  const { serve, readKey } = await import('../src/server.js');
+  const open = url => { if (v['no-open']) return; const [bin, args] = process.platform === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', url]] : [process.platform === 'darwin' ? 'open' : 'xdg-open', [url]]; spawn(bin, args, { stdio: 'ignore' }).on('error', () => {}); };
+  // Already running? Then just bring its page up instead of starting a second one.
+  if (cmd === 'open') {
+    const key = readKey(home); let was = 0; try { was = Number(fs.readFileSync(path.join(home, 'port'), 'utf8')); } catch { /* never started */ }
+    const at = `http://127.0.0.1:${Number(v.port) || was || 4180}`;
+    const there = await fetch(`${at}/api/ping`, { method: 'POST', headers: { 'x-huddle-key': key }, signal: AbortSignal.timeout(1500) }).then(r => r.ok, () => false);
+    if (there) { console.log('Huddle is already running. Opening it in your browser.'); open(`${at}/#${key}`); await new Promise(r => setTimeout(r, 1200)); process.exit(0); }
+  }
   const s = await serve({ home, folder, port: Number(v.port) || 4180, demo: cmd === 'demo' });
   console.log(`\n  Huddle is running. Use it in your browser:\n  ${s.url}\n\n  Keep this window open while you use it. Press Ctrl+C to stop.\n`);
-  if (!v['no-open']) {
-    const [bin, args] = process.platform === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', s.url]] : [process.platform === 'darwin' ? 'open' : 'xdg-open', [s.url]];
-    spawn(bin, args, { stdio: 'ignore' }).on('error', () => {});
-  }
+  if (cmd === 'open') fs.writeFileSync(path.join(home, 'port'), new URL(s.url).port);
+  open(s.url);
+  if (process.platform === 'win32' && cmd === 'open' && !process.env.CI) { const { register, keepFresh } = await import('../src/link.js'); register(home).then(() => keepFresh(home)).catch(() => {}); }
   process.on('SIGINT', () => { s.stop(); setTimeout(() => process.exit(0), 400); });
 } else if (cmd === 'check') {
   for (const a of await everyone(new Config(home)))
     console.log(`${a.name.padEnd(12)} ${!a.installed ? 'not installed. Run huddle and press Connect an AI' : a.signedIn === false ? 'installed, not signed in. Run huddle and press Connect an AI' : !a.connected ? 'ready, not connected. Connect it in the dashboard' : a.signedIn ? 'connected' : 'connected (could not confirm sign-in)'}`);
+} else if (cmd === 'unlink') {
+  const { unregister } = await import('../src/link.js'); await unregister(); fs.rmSync(path.join(home, 'app'), { recursive: true, force: true }); console.log('The Open Huddle link is removed.');
 } else if (cmd === 'add' || cmd === 'remove') {
   const c = new Config(home);
   try {
@@ -67,7 +78,7 @@ if (cmd === 'open' || cmd === 'demo') {
 } else if (cmd === 'usage') {
   new Config(home);
   const s = new Usage(home).summary(), n = x => x.toLocaleString('en-US');
-  for (const id of AI_IDS) { const f = u => (u ? `${n(u.input)} in, ${n(u.output)} out${u.cost != null ? `, about $${u.cost.toFixed(2)}` : ''}` : 'nothing'); console.log(`${PROVIDERS[id].name.padEnd(12)} today: ${f(s.today[id])}   7 days: ${f(s.week[id])}`); }
+  for (const id of AI_IDS) { const f = u => (u ? `${n(u.input - u.cached)} new in, ${n(u.output)} out${u.cost != null ? `, about $${u.cost.toFixed(2)}` : ''}` : 'nothing'); console.log(`${PROVIDERS[id].name.padEnd(12)} today: ${f(s.today[id])}   7 days: ${f(s.week[id])}`); }
 } else if (cmd === 'run') {
   const { Run, readOptions } = await import('../src/engine.js');
   const found = await everyone(new Config(home)), ready = found.filter(a => a.can && (a.connected || v.ai)).map(a => a.id);
@@ -83,7 +94,7 @@ if (cmd === 'open' || cmd === 'demo') {
   }
   let run;
   try {
-    run = new Run({ task: rest.join(' '), folder, home, usage: new Usage(home), models: Object.fromEntries(found.map(a => [a.id, a.models])), options: readOptions({ mode: v.mode, ais, solo: v.ai && AI_IDS.find(i => ais[i].on), lead: v.lead, maxHelpers: v.max, access: v.commands ? 'run' : 'edit' }, ready) });
+    run = new Run({ task: rest.join(' '), folder, home, usage: new Usage(home), models: Object.fromEntries(found.map(a => [a.id, a.models])), options: readOptions({ mode: v.mode, ais, solo: v.ai && AI_IDS.find(i => ais[i].on), lead: v.lead, maxHelpers: v.max, saver: !v['no-saver'], access: v.commands ? 'run' : 'edit' }, ready) });
   } catch (e) { fail(e.message); }
   const seen = {}; let status, noted = 0;
   run.on('change', () => {

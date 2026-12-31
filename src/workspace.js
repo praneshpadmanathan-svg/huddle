@@ -31,6 +31,8 @@ export function checkFolder(folder) {
   return real;
 }
 
+const JUNK = /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|poetry\.lock|Cargo\.lock|composer\.lock)|\.(min\.(js|css)|map|svg|png|jpe?g|gif|webp|ico|woff2?|ttf|pdf|zip|mp[34]|csv)(\s|$)/i;
+
 const blobSha = buf => crypto.createHash('sha1').update(`blob ${buf.length}\0`).update(buf).digest('hex');
 
 export class Workspace {
@@ -62,6 +64,8 @@ export class Workspace {
 
   // Git work on the shared result happens one step at a time.
   serial(fn) { const p = this.lock.then(fn, fn); this.lock = p.catch(() => {}); return p; }
+
+  async touched(dir) { return !!(await git(['status', '--porcelain', ...NOT_NOTES], { cwd: dir })); }
 
   async save(dir, message) {
     await git(['add', '-A', ...NOT_NOTES], { cwd: dir });
@@ -96,6 +100,19 @@ export class Workspace {
         throw new Error(`Could not combine this work: ${e.message}`);
       }
     });
+  }
+
+  // A short list of what is in the project, so the planning AI doesn't have to go looking.
+  async list(limit = 5000) {
+    const all = (await this.g('ls-tree', '-r', '--name-only', 'result')).split('\n').filter(f => f && !JUNK.test(f)); let out = '', n = 0;
+    for (const f of all) { if (out.length + f.length > limit) break; out += `${f}\n`; n++; }
+    return all.length ? out + (n < all.length ? `and ${all.length - n} more files` : '') : 'The folder is empty.';
+  }
+
+  // The changes as text for the checking AI, without lock files and other noise.
+  async changes(limit = 24000) {
+    const text = (await this.diff()).text.split(/^(?=diff --git )/m).filter(c => !JUNK.test(c.slice(0, c.indexOf('\n')))).join('');
+    return text.length > limit ? `${text.slice(0, limit)}\n(The rest is cut off. Say in your answer that it wasn't checked.)` : text;
   }
 
   async diff() {

@@ -4,15 +4,8 @@
   "installCommand": "",
   "buildCommand": "node web/build.js",
   "outputDirectory": "dist",
-  "functions": { "api/relay.js": { "maxDuration": 300 } },
+  "redirects": [{ "source": "/about", "destination": "/" }],
   "headers": [
-    { "source": "/", "headers": [
-      { "key": "Content-Security-Policy", "value": "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.anthropic.com https://generativelanguage.googleapis.com https://openrouter.ai; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" },
-      { "key": "Referrer-Policy", "value": "no-referrer" },
-      { "key": "X-Content-Type-Options", "value": "nosniff" }
-    ] },
-    { "source": "/preview.html", "headers": [
-      { "key": "Content-Security-Policy", "value": "sandbox allow-scripts allow-modals allow-forms; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; frame-ancestors 'self'" }
-    ] }
+    { "source": "/Start-Huddle.cmd", "headers": [{ "key": "Content-Disposition", "value": "attachment; filename=\"Start-Huddle.cmd\"" }, { "key": "Cache-Control", "value": "no-cache" }] }
   ]
 }

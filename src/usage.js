@@ -17,7 +17,7 @@ export class Usage {
       const o = out[r.ai] ||= { input: 0, cached: 0, output: 0, cost: null, models: {} };
       o.input += r.input; o.cached += r.cached; o.output += r.output;
       if (r.cost != null) o.cost = (o.cost || 0) + r.cost;
-      o.models[r.model] = (o.models[r.model] || 0) + r.input + r.output;
+      o.models[r.model] = (o.models[r.model] || 0) + r.input - r.cached + r.output;
     }
     return out;
   }

@@ -2,7 +2,7 @@
 
 # Huddle
 
-Give one task to all your AIs. They split it up, work at the same time, tell each other what matters, and hand you one finished result.
+Give one task to all your AIs. One gets started, brings in the others when the job is big enough, and you get one finished result.
 
 ![The Huddle dashboard, with a box for each AI showing its usage](docs/dashboard.png)
 
@@ -12,7 +12,7 @@ Connect as many AIs as you like. Huddle runs on your computer and uses the apps 
 
 Huddle runs in a terminal and you use it in your browser. It works with the plans you already have, with no API keys.
 
-**Windows:** download [Start-Huddle.cmd](https://huddle-zeta-nine.vercel.app/Start-Huddle.cmd) and open it. It installs Node.js and Git if they are missing.
+**Windows:** go to [huddle-zeta-nine.vercel.app](https://huddle-zeta-nine.vercel.app) and follow the three steps. The file you download installs Node.js and Git if they are missing. After the first time, press **Open Huddle** on the website and it starts by itself.
 
 **Any computer** with [Node.js](https://nodejs.org) 20 or newer and [Git](https://git-scm.com): open a terminal in your project folder and run
 
@@ -38,15 +38,19 @@ huddle add Aider "aider --yes --message-file {prompt_file}"
 
 To see it work first, add `demo` to the end of the command. The demo uses pretend AIs and needs no login.
 
-## Or use the website
+Leaving is fine. Your task, models and last result are still there when you come back, even after closing Huddle. While its window is open, work keeps going with the page closed.
 
-[huddle-zeta-nine.vercel.app](https://huddle-zeta-nine.vercel.app) needs nothing installed, but it can't use your plans. It takes pay-as-you-go credit or OpenRouter's free models. Sign in with [OpenRouter](https://openrouter.ai) for all of them, or add your own keys. It can't run commands or test the code it writes.
+## Tokens
 
-Keys are saved only in your browser. Claude, Gemini and OpenRouter are called straight from the page. ChatGPT and Grok keys pass through `api/relay.js` on the site's server, which doesn't store or log them. To host your own copy, import this repo in Vercel.
+Every step an AI takes sends its whole setup again: tools, plugins, skills and instructions. That is where most tokens go, so Huddle starts each AI with only what the job needs, and with short rules for careful work. This token saver is built in and set up for every AI automatically. It never changes the AI's own settings.
+
+In Auto, a task that one AI can do is one ordinary session with that AI. Nothing plans or checks on top of it. My team and split tasks add a planning or checking step.
+
+Turn the token saver off in Options, or with `--no-saver`, to use your own plugins and settings instead.
 
 ## How many AIs work on it
 
-- **Auto:** one AI looks at the task and decides. Small jobs get one helper. Bigger ones get more, and more can be added after it checks the work. You set the most it may use.
+- **Auto:** one AI starts on the task. If it is really several big jobs, it hands out parts instead, and the result is checked at the end. You set the most helpers it may use.
 - **Just one:** the AI you pick does the whole thing.
 - **My team:** you choose the AIs, the model for each, and how many of each. Everyone gets a part.
 
@@ -54,7 +58,7 @@ If one AI hits its usage limit, another takes over its part.
 
 ## Usage
 
-Each AI has its own box showing its tokens. Click the bottom of a box to see this task, today and the last 7 days, and to change its model. This counts work done through Huddle, not your other chats.
+Each AI has its own box showing its new tokens and a menu for its model. Text it re-reads from its cache costs far less and is left out of that number. This counts work done through Huddle, not your other chats.
 
 | | Tokens | Cost at API prices | How much of your plan is used |
 |---|---|---|---|
@@ -87,13 +91,13 @@ huddle --help
 
 ## How it works
 
-1. A lead AI reads the project and splits the task.
+1. In Auto, one AI does the task, or replies with a split if it is too big for one. In My team, an AI splits it between the ones you chose.
 2. Each helper gets its own copy and starts. A shared board passes notes between them while they work.
 3. As each one finishes, its work is combined with the rest. If two changed the same lines, an AI sorts it out.
-4. The lead checks the result, and adds helpers if something is missing.
+4. When several worked on it, one checks the result and adds a helper if something is missing.
 
 The code has no dependencies. Each AI is one entry in `src/providers.js`, and what they are told is in `src/prompts.js`. Run the tests with `npm test`.
 
-The browser version is in `web/` and `api/`, and shares its interface with the computer version in `public/`. `node web/build.js` puts it together in `dist/`. The about page is in `site/`.
+The website is in `site/`, and `node web/build.js` puts it together in `dist/`. On Windows, Huddle keeps a copy of itself in `~/.huddle/app` and adds a `huddle://` link so the website can open it. `huddle unlink` removes both.
 
 The interface uses ideas from [Promptium](https://github.com/praneshpadmanathan-svg/promptium-claude-skill). The font is Onest (SIL Open Font License). Logo files come from [Lobe Icons](https://github.com/lobehub/lobe-icons). The logos are trademarks of their owners. Huddle is not made by or linked to any of the AI companies. MIT license.

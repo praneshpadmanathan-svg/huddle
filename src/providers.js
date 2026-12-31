@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { rulesFor } from './saver.js';
 import { which, start, killTree, quick } from './spawn.js';
 
 // The point is to use the person's plans. An API key left in the environment would be billed instead, so it is hidden from these apps.
@@ -22,15 +23,21 @@ const row = (model, input, cached, output, cost = null) => ({ model, input: inpu
 const pct = u => (u == null ? null : Math.round(u <= 1 ? u * 100 : u));
 const WINDOW = { five_hour: '5-hour limit', seven_day: 'Weekly limit', seven_day_opus: 'Weekly Opus limit', seven_day_sonnet: 'Weekly Sonnet limit', overage: 'Extra usage' };
 
+// Parts of Codex that Huddle never uses.
+const EXTRAS = ['apps', 'plugins', 'goals', 'browser_use', 'computer_use', 'image_generation', 'multi_agent', 'tool_suggest', 'collaboration_modes', 'view_image', 'in_app_browser', 'sleep_tool'];
+
 export const PROVIDERS = {
   claude: {
     name: 'Claude', app: 'Claude Code', bin: 'claude', pkg: '@anthropic-ai/claude-code', login: ['auth', 'login'], planNote: 'Uses your Claude plan. Needs a paid one',
     efforts: ['low', 'medium', 'high', 'max'],
     models: [['haiku', 'fastest and lightest'], ['sonnet', 'everyday work'], ['opus', 'hard problems'], ['fable', 'hardest problems, uses the most']],
-    args({ model, effort, access }) {
-      const a = ['-p', '--output-format', 'stream-json', '--verbose'];
-      if (access === 'read') a.push('--tools', 'Read,Glob,Grep');
-      else a.push('--permission-mode', 'acceptEdits', '--allowedTools', access === 'run' ? 'WebSearch,WebFetch,Bash,PowerShell' : 'WebSearch,WebFetch');
+    args({ model, effort, access, rules }) {
+      const a = ['-p', '--output-format', 'stream-json', '--verbose'], tools = { none: '', read: 'Read,Glob,Grep', edit: 'Read,Edit,Write,Glob,Grep', run: 'Read,Edit,Write,Glob,Grep,Bash,PowerShell' }[access];
+      if (rules) a.push('--safe-mode', '--strict-mcp-config', '--disable-slash-commands', '--system-prompt-file', rules);
+      if (rules || access === 'none' || access === 'read') a.push(`--tools=${tools}`);
+      if (rules && access === 'run') a.push('--allowedTools', 'Bash,PowerShell');
+      if (rules) model ||= 'sonnet';
+      if (access === 'edit' || access === 'run') a.push('--permission-mode', 'acceptEdits', ...(rules ? [] : ['--allowedTools', access === 'run' ? 'WebSearch,WebFetch,Bash,PowerShell' : 'WebSearch,WebFetch']));
       if (model) a.push('--model', model);
       if (effort) a.push('--effort', effort);
       return a;
@@ -59,8 +66,9 @@ export const PROVIDERS = {
     name: 'ChatGPT', app: 'Codex', bin: 'codex', pkg: '@openai/codex', login: ['login'], planNote: 'Uses your ChatGPT plan, free or paid',
     efforts: ['low', 'medium', 'high', 'xhigh'],
     models: [],
-    args({ model, effort, access }) {
-      const a = ['exec', '--json', '--skip-git-repo-check', '--sandbox', access === 'read' ? 'read-only' : 'workspace-write'];
+    args({ model, effort, access, rules }) {
+      const a = ['exec', '--json', '--skip-git-repo-check', '--sandbox', access === 'read' || access === 'none' ? 'read-only' : 'workspace-write'];
+      if (rules) a.push('--no-subagents', '--web-search', 'disabled', ...EXTRAS.flatMap(f => ['--disable', f]), ...(access === 'none' ? ['--disable', 'shell_tool'] : []), '-c', `model_instructions_file=${rules.replaceAll('\\', '/')}`, '-c', 'skills.bundled.enabled=false', '-c', 'include_permissions_instructions=false');
       if (model) a.push('--model', model);
       if (effort) a.push('--effort', effort);
       return [...a, '-'];
@@ -117,9 +125,11 @@ export const PROVIDERS = {
     planNote: 'Uses your Google account, free or paid',
     efforts: ['low', 'medium', 'high'],
     models: [],
+    rulesInPrompt: true, // it has no option for replacing its own instructions
     input: prompt => JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n',
-    args({ model, effort, access }) {
-      const a = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--mode', access === 'read' ? 'plan' : 'accept-edits'];
+    args({ model, effort, access, rules }) {
+      const a = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--mode', access === 'read' || access === 'none' ? 'plan' : 'accept-edits'];
+      if (rules) a.push('--disable-slash-commands');
       if (access === 'run') a.push('--dangerously-skip-permissions');
       if (model) a.push('--model', model);
       if (effort) a.push('--effort', effort);
@@ -145,11 +155,13 @@ export const PROVIDERS = {
     efforts: ['low', 'medium', 'high'],
     models: [['grok-4.6', 'main model'], ['grok-4.5', 'previous model']],
     promptFile: '_huddle/prompt.md',
-    args({ model, effort, access }) {
-      const a = ['--prompt-file', '_huddle/prompt.md', '--output-format', 'streaming-json'];
-      if (access === 'read') a.push('--tools', 'read_file,grep,list_dir');
-      else a.push('--permission-mode', access === 'run' ? 'bypassPermissions' : 'acceptEdits');
-      if (process.platform !== 'win32') a.push('--sandbox', access === 'read' ? 'read-only' : 'workspace'); // Grok's sandbox is for Mac and Linux
+    args({ model, effort, access, rules }) {
+      const a = ['--prompt-file', '_huddle/prompt.md', '--output-format', 'streaming-json'], look = access === 'read' || access === 'none';
+      if (rules) a.push('--no-subagents', '--no-memory', '--no-plan', '--disable-web-search', '--system-prompt-file', rules);
+      if (look) a.push('--tools', access === 'none' ? 'list_dir' : 'read_file,grep,list_dir');
+      else if (rules) a.push('--tools', `read_file,search_replace,write,grep,list_dir${access === 'run' ? ',run_terminal_command' : ''}`);
+      if (!look) a.push('--permission-mode', access === 'run' ? 'bypassPermissions' : 'acceptEdits');
+      if (process.platform === 'darwin' || (process.platform === 'linux' && which('bwrap'))) a.push('--sandbox', look ? 'read-only' : 'workspace'); // Grok's sandbox is for Mac and Linux
       if (model) a.push('--model', model);
       if (effort) a.push('--reasoning-effort', effort);
       return a;
@@ -172,7 +184,8 @@ export const PROVIDERS = {
     about: 'Brings in most other models: DeepSeek, Kimi, Qwen, Copilot, OpenRouter, or ones running on your own computer.',
     efforts: ['low', 'medium', 'high'],
     models: [],
-    env: access => ({ OPENCODE_PERMISSION: JSON.stringify({ edit: access === 'read' ? 'deny' : 'allow', bash: access === 'run' ? 'allow' : 'deny', external_directory: 'deny' }) }),
+    rulesInPrompt: true,
+    env: access => ({ OPENCODE_PERMISSION: JSON.stringify({ edit: access === 'read' || access === 'none' ? 'deny' : 'allow', bash: access === 'run' ? 'allow' : 'deny', external_directory: 'deny' }) }),
     args({ model, effort }) {
       const a = ['run', '--format', 'json'];
       if (model) a.push('--model', model);
@@ -241,7 +254,7 @@ export const isLimit = m => /rate.?limit|usage limit|limit reached|quota|\b429\b
 export const isLogin = m => /not (signed|logged) in|isn't signed in|authenticat|log ?in\b|api key|auth method|unauthorized|\b401\b/i.test(m || '');
 
 // Runs one AI once. Resolves to { ok, text, error, usage } and never throws.
-export function runAI({ ai, model, effort, access, prompt, cwd, onSay = () => {}, onLimit = () => {}, signal, timeoutMs = 45 * 60e3 }) {
+export function runAI({ ai, model, effort, access, saver = true, prompt, cwd, onSay = () => {}, onLimit = () => {}, signal, timeoutMs = 45 * 60e3 }) {
   return new Promise(resolve => {
     const p = PROVIDERS[ai], bin = findBin(ai);
     if (!bin) return resolve({ ok: false, error: `${p.app} is not installed`, usage: [] });
@@ -251,9 +264,14 @@ export function runAI({ ai, model, effort, access, prompt, cwd, onSay = () => {}
     const finish = r => { if (finished) return; finished = true; clearTimeout(timer); signal?.removeEventListener('abort', stop); resolve(r); };
     const stop = () => killTree(child);
     const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
+    let rules;
     try {
+      if (saver) {
+        fs.mkdirSync(path.join(cwd, '_huddle'), { recursive: true }); rules = path.join(cwd, '_huddle', 'rules.md'); fs.writeFileSync(rules, rulesFor(access));
+        if (p.rulesInPrompt || p.custom) prompt = `${rulesFor(access)}\n${prompt}`;
+      }
       if (p.promptFile) { fs.mkdirSync(path.join(cwd, '_huddle'), { recursive: true }); fs.writeFileSync(path.join(cwd, p.promptFile), prompt); }
-      child = start(bin, p.args({ model, effort, access }), { cwd, input: p.promptFile ? '' : p.input ? p.input(prompt) : prompt, env: { ...(p.custom || p.keys ? process.env : planEnv()), ...p.env?.(access), ...(process.env.HUDDLE_FAKE && { HUDDLE_FAKE_AI: ai }) } });
+      child = start(bin, p.args({ model, effort, access, rules }), { cwd, input: p.promptFile ? '' : p.input ? p.input(prompt) : prompt, env: { ...(p.custom || p.keys ? process.env : planEnv()), ...p.env?.(access), ...(process.env.HUDDLE_FAKE && { HUDDLE_FAKE_AI: ai }) } });
     } catch (e) { return finish({ ok: false, error: e.message, usage: [] }); }
     signal?.addEventListener('abort', stop);
     const line = l => { if (p.plain) { l = l.replace(/\x1b\[[0-9;]*[A-Za-z]/g, ''); s.text = (s.text + l + '\n').slice(-60000); if (l.trim()) s.say(l); s.done = true; return; } l = l.trim(); if (l[0] !== '{') { if (l) errText = (errText + '\n' + l).slice(-2000); return; } let e; try { e = JSON.parse(l); } catch { return; } try { p.parse(e, s); } catch { /* an event shape we don't know */ } };

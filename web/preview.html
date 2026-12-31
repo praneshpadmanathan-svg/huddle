@@ -1,8 +1,0 @@
-<!doctype html>
-<meta charset="utf-8">
-<title>Preview</title>
-<script>
-// Shows a page the AIs made. It runs walled off, so it can't read keys or reach the internet.
-addEventListener('message', e => { if (e.source !== parent || typeof e.data?.html !== 'string') return; document.open(); document.write(e.data.html); document.close(); }, { once: true });
-parent.postMessage('ready', '*');
-</script>

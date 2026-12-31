@@ -26,7 +26,7 @@ export function readOptions(o = {}, ready = []) {
   if (mode === 'solo') ais[solo].on = true;
   return {
     mode, ais, solo, lead: on.includes(o.lead) ? o.lead : on[0] || solo, access: o.access === 'run' ? 'run' : 'edit',
-    maxHelpers: clamp(o.maxHelpers, 1, 16, 6), atOnce: clamp(o.atOnce, 1, 8, 4), maxRounds: 3,
+    maxHelpers: clamp(o.maxHelpers, 1, 16, 3), atOnce: clamp(o.atOnce, 1, 8, 4), maxRounds: 2, saver: o.saver !== false,
   };
 }
 
@@ -83,7 +83,7 @@ export class Run extends EventEmitter {
     for (;;) {
       node.status = 'working'; node.started ||= Date.now(); tried.add(node.ai); this.changed();
       const r = await runAI({
-        ai: node.ai, model: node.model, effort: node.effort, access, cwd, signal: this.stopper.signal,
+        ai: node.ai, model: node.model, effort: node.effort || (this.o.saver && ['claude', 'codex'].includes(node.ai) && !/haiku/.test(node.model) ? (access === 'none' ? 'low' : 'medium') : ''), access, saver: this.o.saver, cwd, signal: this.stopper.signal,
         prompt: typeof prompt === 'function' ? prompt() : prompt,
         onSay: t => { if (t && t !== node.says.at(-1)) { node.says.push(t); if (node.says.length > 60) node.says.shift(); this.changed(); } },
         onLimit: l => { this.usage.setLimit(node.ai, l); this.changed(); },
@@ -102,9 +102,9 @@ export class Run extends EventEmitter {
   }
 
   async askJson(node, prompt, cwd, field) {
-    let text = await this.ask(node, prompt, cwd, 'read');
+    let text = await this.ask(node, prompt, cwd, 'none');
     let json = say.readJson(text, field);
-    if (!json) { text = await this.ask(node, `${prompt}\n\nYour last reply had no usable JSON. Reply with only the JSON.`, cwd, 'read'); json = say.readJson(text, field); }
+    if (!json) { text = await this.ask(node, `${prompt}\n\nYour last reply had no usable JSON. Reply with only the JSON.`, cwd, 'none'); json = say.readJson(text, field); }
     return { json, text };
   }
 
@@ -135,11 +135,18 @@ export class Run extends EventEmitter {
     try {
       dir = await this.ws.branch(node.id);
       this.live.set(node, { dir, read: 0 }); this.board();
-      const alone = this.o.mode === 'solo';
+      const alone = this.o.mode === 'solo' || !!node.first, others = this.seats.filter(x => !this.out[x.ai]);
+      const split = node.first && this.o.maxHelpers > 1 && { max: this.o.maxHelpers, team: others.map(x => x.who).join(', ') };
       const tasks = this.nodes.filter(n => n.kind === 'work');
       const done = tasks.filter(n => n.status === 'done' || n.status === 'failed');
-      const text = await this.ask(node, () => say.helperPrompt({ task: this.task, me: node, tasks, done, access: this.o.access, alone }), dir, this.o.access);
+      const text = await this.ask(node, () => say.helperPrompt({ task: this.task, me: node, tasks, done, access: this.o.access, alone, split }), dir, this.o.access);
       this.board(); this.live.delete(node);
+      // The first AI may hand back a split instead of doing the work. That costs nothing extra when it doesn't.
+      const plan = split && say.readJson(text, 'tasks');
+      if (plan?.tasks?.length > 1 && !(await this.ws.touched(dir))) {
+        this.set({ summary: String(plan.summary || '') }); node.split = plan.tasks;
+        return this.finish(node, 'done', { kind: 'plan', title: 'Split up the task', report: this.state.summary });
+      }
       node.report = text; node.status = 'combining'; this.changed();
       const r = await this.ws.join(dir, `${node.who}: ${node.title}`, async files => {
         node.says.push('Someone else changed the same lines. Fixing that now.');
@@ -187,21 +194,20 @@ export class Run extends EventEmitter {
   }
 
   async plan() {
-    const { mode, maxHelpers } = this.o;
-    const room = mode === 'team' ? Math.max(maxHelpers, this.seats.length) : maxHelpers;
+    const room = Math.max(this.o.maxHelpers, this.seats.length);
     this.set({ status: 'planning' });
     const node = this.leadNode('plan', 'Split up the task', 0);
     let nodes = [];
     try {
-      const { json } = await this.askJson(node, say.planPrompt({ task: this.task, team: this.teamText(), mode, maxHelpers: room }), this.ws.main, 'tasks');
+      const { json } = await this.askJson(node, say.planPrompt({ task: this.task, team: this.teamText(), list: await this.ws.list() }), this.ws.main, 'tasks');
       nodes = this.addTasks(json?.tasks, 1, room);
       this.set({ summary: String(json?.summary || '') });
       this.finish(node, 'done', { report: this.state.summary });
     } catch (e) { this.finish(node, this.stopper.signal.aborted ? 'stopped' : 'failed', { error: e.message }); throw e; }
     if (!nodes.length) nodes = this.addTasks([{ title: 'Do the task', who: node.ai, instructions: 'The task could not be split, so do all of it.' }], 1, 1);
-    if (mode === 'team') {
-      const first = [...nodes];
-      for (const s of this.seats) if (!this.out[s.ai] && !nodes.some(n => n.who === s.who) && nodes.length < room) {
+    const first = [...nodes];
+    for (const s of this.seats) {
+      if (!this.out[s.ai] && !nodes.some(n => n.who === s.who) && nodes.length < room) {
         const [n] = this.addTasks([{ title: 'Check and fix the work', who: s.who, instructions: 'Read what the others made, check that it fits together and does what was asked, and fix mistakes you find.' }], 1, 1);
         if (n) { n.after = first.map(x => x.id); nodes.push(n); }
       }
@@ -219,8 +225,14 @@ export class Run extends EventEmitter {
         this.set({ status: 'working' });
         await this.workAll([this.addNode({ title: 'Do the task', who: PROVIDERS[this.o.solo].name, ai: this.o.solo, model: a.model, effort: a.effort })]);
       } else {
-        const { nodes, room } = await this.plan();
-        let batch = nodes;
+        let batch, room;
+        if (this.o.mode === 'team') ({ nodes: batch, room } = await this.plan());
+        else {
+          // Auto: one AI simply starts on it, exactly as if you had asked it yourself.
+          const n = this.leadNode('work', 'Do the task', 1); n.first = true; room = this.o.maxHelpers;
+          this.set({ status: 'working' }); await this.workAll([n]);
+          batch = n.split ? this.addTasks(n.split, 1, room) : [];
+        }
         for (let round = 1; batch.length; round++) {
           this.set({ status: 'working' });
           await this.workAll(batch);
@@ -230,8 +242,8 @@ export class Run extends EventEmitter {
           const left = (this.o.mode === 'team' ? room + this.seats.length : room) - works().length, last = round >= this.o.maxRounds;
           const node = this.leadNode('check', 'Check it all together', round);
           try {
-            const { json, text } = await this.askJson(node, say.reviewPrompt({ task: this.task, tasks: works(), files: this.state.files, team: this.teamText(), left, last }), this.ws.main, 'done');
-            batch = json && json.done === false && !last ? this.addTasks(json.tasks, round + 1, left) : [];
+            const { json, text } = await this.askJson(node, say.reviewPrompt({ task: this.task, tasks: works(), changes: await this.ws.changes(), team: this.teamText(), left, last }), this.ws.main, 'done');
+            batch = json && json.done === false && !last ? this.addTasks(json.tasks, round + 1, Math.min(left, 2)) : [];
             this.finish(node, 'done', { report: batch.length ? `Added ${batch.length} more ${batch.length === 1 ? 'helper' : 'helpers'}` : 'Done' });
             this.set({ answer: String(json?.answer || (json ? '' : text)) });
           } catch (e) { this.finish(node, 'failed', { error: e.message }); this.set({ answer: 'The final check could not run, so look over the changes yourself.' }); batch = []; }
@@ -248,16 +260,27 @@ export class Run extends EventEmitter {
     } finally {
       clearInterval(timer);
       this.set({ ended: Date.now() });
-      try { fs.writeFileSync(path.join(this.dir, 'run.json'), JSON.stringify(this.view())); } catch { /* history is optional */ }
+      this.keep();
     }
+  }
+
+  // Saved so a finished task is still there after Huddle is closed and opened again.
+  keep() { try { fs.writeFileSync(path.join(this.dir, 'run.json'), JSON.stringify({ ...this.view(), base: this.ws.base, o: this.o })); } catch { /* history is optional */ } }
+  static last(home, usage) {
+    try {
+      const dir = path.join(home, 'runs'), id = fs.readdirSync(dir).sort().reverse().find(d => fs.existsSync(path.join(dir, d, 'run.json')));
+      const v = JSON.parse(fs.readFileSync(path.join(dir, id, 'run.json'), 'utf8')), run = new Run({ task: v.task, folder: v.folder, options: v.o, home, usage });
+      Object.assign(run, { id, dir: path.join(dir, id), nodes: v.nodes, notes: v.notes, out: v.out, ws: new Workspace(run.folder, path.join(dir, id)) }); run.ws.base = v.base;
+      const { status, started, ended, summary, answer, error, files, diff } = v; run.state = { status, started, ended, summary, answer, error, files, diff }; return run;
+    } catch { return null; }
   }
 
   async apply() {
     if (this.state.status !== 'ready') throw new Error('There is nothing to apply.');
-    const r = await this.ws.apply(); if (r.ok) this.set({ status: 'applied' }); return r;
+    const r = await this.ws.apply(); if (r.ok) { this.set({ status: 'applied' }); this.keep(); } return r;
   }
   async undo() {
     if (this.state.status !== 'applied') throw new Error('There is nothing to undo.');
-    const r = await this.ws.undo(); if (r.ok) this.set({ status: 'ready' }); return r;
+    const r = await this.ws.undo(); if (r.ok) { this.set({ status: 'ready' }); this.keep(); } return r;
   }
 }

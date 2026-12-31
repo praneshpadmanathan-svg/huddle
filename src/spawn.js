@@ -23,9 +23,20 @@ export function which(name, env = process.env) { // The first match on PATH
 // Everything that reaches a Windows .cmd file goes through cmd.exe, so only plain characters are let through.
 const PLAIN = /^[\w.,:/=@[\]*+-]+$/;
 
+// npm's .cmd files only point at the real program. Starting that directly means no quoting problems.
+function behindCmd(bin) {
+  try {
+    for (const m of fs.readFileSync(bin, 'utf8').matchAll(/"%(?:~dp0|dp0%)\\?([^"%]+\.(?:[cm]?js|exe))"/gi)) {
+      const f = path.resolve(path.dirname(bin), m[1]); if (!/[\\/]node\.exe$/i.test(f) && fs.existsSync(f)) return f;
+    }
+  } catch { /* not a file we can read */ }
+  return bin;
+}
+
 export function start(bin, args, { cwd, env = process.env, input } = {}) {
+  if (WIN && /\.cmd$/i.test(bin)) bin = behindCmd(bin);
   let file = bin, argv = args, shell = false;
-  if (/\.m?js$/.test(bin)) { file = process.execPath; argv = [bin, ...args]; }
+  if (/\.[cm]?js$/i.test(bin)) { file = process.execPath; argv = [bin, ...args]; }
   else if (WIN && /\.(cmd|bat)$/i.test(bin)) {
     const bad = args.find(a => !PLAIN.test(a));
     if (bad !== undefined) throw new Error(`Unsafe argument: ${bad}`);

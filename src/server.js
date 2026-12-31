@@ -14,18 +14,30 @@ const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'pu
 const FILES = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/onest.woff2': ['onest.woff2', 'font/woff2'], '/logo.svg': ['logo.svg', 'image/svg+xml'] };
 for (const f of fs.readdirSync(path.join(PUBLIC, 'logos'))) FILES[`/logos/${f}`] = [`logos/${f}`, 'image/svg+xml'];
 
+// Kept in memory, so an update in the background can't mix old and new files.
+const READ = Object.fromEntries(Object.values(FILES).map(([f]) => [f, fs.readFileSync(path.join(PUBLIC, f))]));
+
+// The page's key stays the same between runs, so a bookmark or an open tab keeps working. Only you can read the file.
+export function readKey(home) {
+  const f = path.join(home, 'key'); try { const k = fs.readFileSync(f, 'utf8').trim(); if (/^[0-9a-f]{48}$/.test(k)) return k; } catch { /* first run */ }
+  const k = crypto.randomBytes(24).toString('hex'); fs.writeFileSync(f, k, { mode: 0o600 }); return k;
+}
+
 export async function serve({ home, folder, port = 4180, demo = false }) {
   const config = new Config(home);
-  const key = crypto.randomBytes(24).toString('hex'), usage = new Usage(home), listeners = new Set(), watching = {};
-  let ais = AI_IDS.map(id => ({ id, checking: true })), run = null, queued = false; const setup = {};
+  const key = readKey(home), usage = new Usage(home), listeners = new Set(), watching = {};
+  let ais = AI_IDS.map(id => ({ id, checking: true })), run = demo ? null : Run.last(home, usage), queued = false; const setup = {};
 
   const snapshot = () => JSON.stringify({ demo, folder, ais: ais.map(a => ({ ...a, ...setup[a.id] })), run: run?.view() || null, usage: usage.summary(run?.id) });
   const push = () => { if (queued) return; queued = true; setTimeout(() => { queued = false; const s = `data: ${snapshot()}\n\n`; for (const r of listeners) r.write(s); }, 200); };
   const limits = id => readLimits(id).then(l => { l.forEach(x => usage.setLimit(id, x)); push(); }).catch(() => {});
   const check = async () => { ais = (await Promise.all(AI_IDS.map(checkOne))).map(a => config.mark(a)); push(); ais.filter(a => a.connected).forEach(a => limits(a.id)); return ais; };
+  run?.on('change', () => push());
   const active = () => run && !run.state.ended;
 
   const api = {
+    'POST /api/ping': async () => ({ huddle: true }),
+    'POST /api/clear': async () => { if (active()) throw new Error('Stop the task first.'); run = null; push(); return {}; },
     'POST /api/check': check,
     'POST /api/start': async b => {
       if (active()) throw new Error('A task is already running. Stop it first.');
@@ -71,7 +83,7 @@ export async function serve({ home, folder, port = 4180, demo = false }) {
     const send = (code, body, type = 'application/json') => { res.writeHead(code, { 'content-type': type.startsWith('font') ? type : `${type}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'" }); res.end(body); };
     // A web page you visit must not be able to reach this server, whatever name it uses for it.
     if (req.headers.host !== host || (req.headers.origin && req.headers.origin !== `http://${host}`)) return send(403, '{"error":"Not allowed"}');
-    if (req.method === 'GET' && Object.hasOwn(FILES, url.pathname)) { const [f, t] = FILES[url.pathname]; return send(200, fs.readFileSync(path.join(PUBLIC, f)), t); }
+    if (req.method === 'GET' && Object.hasOwn(FILES, url.pathname)) { const [f, t] = FILES[url.pathname]; return send(200, READ[f] ||= fs.readFileSync(path.join(PUBLIC, f)), t); }
     if (url.pathname === '/favicon.ico') { res.writeHead(204); return res.end(); }
     const given = Buffer.from(String(req.headers['x-huddle-key'] || '')), real = Buffer.from(key);
     if (given.length !== real.length || !crypto.timingSafeEqual(given, real)) return send(401, '{"error":"Open Huddle again from the link in your terminal."}');
