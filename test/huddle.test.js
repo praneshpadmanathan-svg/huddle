@@ -159,6 +159,9 @@ test('the dashboard refuses other sites and missing keys', async () => {
   assert.equal(await ask({ 'x-huddle-key': s.key }), 200);
   assert.equal(await ask({ 'x-huddle-key': s.key, host: 'evil.test' }), 403);
   assert.equal(await ask({ 'x-huddle-key': s.key, origin: 'https://evil.test' }), 403);
+  const get = p => fetch(`http://127.0.0.1:${port}${p}`).then(r => r.status);
+  for (const p of ['/', '/app.js', '/style.css', '/onest.woff2', '/logo.svg', '/logos/claude.svg']) assert.equal(await get(p), 200, p);
+  assert.equal(await get('/logos/../../package.json'), 401); assert.equal(await get('/logos/%2e%2e%2f%2e%2e%2fpackage.json'), 401);
   s.stop();
 });
 

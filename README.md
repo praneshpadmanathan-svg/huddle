@@ -1,10 +1,10 @@
-﻿> **Prototype — unverified.** This snapshot has not been validated on Windows or with real AI providers. Improvements are in progress.
+> **Prototype — unverified.** This snapshot has not been validated on Windows or with real AI providers. Improvements are in progress.
 
 # Huddle
 
 Give one task to all your AIs. They split it up, work at the same time, tell each other what matters, and hand you one finished result.
 
-![The Huddle dashboard, with helpers working side by side](docs/dashboard.png)
+![The Huddle dashboard, with a box for each AI showing its usage](docs/dashboard.png)
 
 Connect as many AIs as you like. Huddle runs on your computer and uses the apps and logins you already have, so there are no extra API keys to set up.
 
@@ -50,7 +50,7 @@ If one AI hits its usage limit, another takes over its part.
 
 ## Usage
 
-The dashboard shows tokens per AI for this task, today and the last 7 days. This counts work done through Huddle, not your other chats.
+Each AI has its own box showing its tokens. Click the bottom of a box to see this task, today and the last 7 days, and to change its model. This counts work done through Huddle, not your other chats.
 
 | | Tokens | Cost at API prices | How much of your plan is used |
 |---|---|---|---|
@@ -65,7 +65,7 @@ Several AIs use several times the tokens. A helper that is stopped partway may n
 
 ## What happens to your files
 
-- Helpers work on copies. Your folder changes only when you press **Put these in my folder**, and you can undo it.
+- Helpers work on copies. Your folder changes only when you press **Put it in my folder**, and you can undo it.
 - If you edit a file while they work, Huddle won't overwrite it.
 - Files your `.gitignore` skips are not copied. Neither are `node_modules`, `.env` files, `.pem` or `.key` files.
 - By default the AIs edit files. Codex can also run commands inside its own sandbox. Letting the others run commands is a separate choice, because they then do it without asking you.
@@ -90,4 +90,6 @@ huddle --help
 
 The code has no dependencies. Each AI is one entry in `src/providers.js`, and what they are told is in `src/prompts.js`. Run the tests with `npm test`.
 
-Huddle is not made by or linked to any of the AI companies. MIT license.
+The website is in `site/`. It's plain HTML, so any static host can serve it.
+
+The interface uses ideas from [Promptium](https://github.com/praneshpadmanathan-svg/promptium-claude-skill). The font is Onest (SIL Open Font License). Logo files come from [Lobe Icons](https://github.com/lobehub/lobe-icons). The logos are trademarks of their owners. Huddle is not made by or linked to any of the AI companies. MIT license.

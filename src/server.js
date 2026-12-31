@@ -10,7 +10,8 @@ import { Run, readOptions } from './engine.js';
 import { Usage } from './usage.js';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
-const FILES = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'] };
+const FILES = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/onest.woff2': ['onest.woff2', 'font/woff2'], '/logo.svg': ['logo.svg', 'image/svg+xml'] };
+for (const f of fs.readdirSync(path.join(PUBLIC, 'logos'))) FILES[`/logos/${f}`] = [`logos/${f}`, 'image/svg+xml'];
 
 export async function serve({ home, folder, port = 4180, demo = false }) {
   const config = new Config(home);
@@ -48,7 +49,7 @@ export async function serve({ home, folder, port = 4180, demo = false }) {
 
   const server = http.createServer(async (req, res) => {
     const host = `127.0.0.1:${server.address().port}`, url = new URL(req.url, `http://${host}`);
-    const send = (code, body, type = 'application/json') => { res.writeHead(code, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'" }); res.end(body); };
+    const send = (code, body, type = 'application/json') => { res.writeHead(code, { 'content-type': type.startsWith('font') ? type : `${type}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'" }); res.end(body); };
     // A web page you visit must not be able to reach this server, whatever name it uses for it.
     if (req.headers.host !== host || (req.headers.origin && req.headers.origin !== `http://${host}`)) return send(403, '{"error":"Not allowed"}');
     if (req.method === 'GET' && Object.hasOwn(FILES, url.pathname)) { const [f, t] = FILES[url.pathname]; return send(200, fs.readFileSync(path.join(PUBLIC, f)), t); }
