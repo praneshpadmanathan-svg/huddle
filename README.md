@@ -14,6 +14,8 @@ Huddle runs in a terminal and you use it in your browser. It works with the plan
 
 **Windows:** get the file from [huddle-zeta-nine.vercel.app](https://huddle-zeta-nine.vercel.app) and open it. It installs Node.js and Git if they are missing. You do this once. After that, use the Huddle icon on your desktop, or **Open Huddle** on the website.
 
+If something goes wrong, `~/.huddle/huddle.log` says what happened. It never includes your tasks or keys.
+
 Huddle updates itself. When a new version is ready, an **Update** button appears at the top.
 
 **Any computer** with [Node.js](https://nodejs.org) 20 or newer and [Git](https://git-scm.com): open a terminal in your project folder and run

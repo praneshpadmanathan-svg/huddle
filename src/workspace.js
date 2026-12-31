@@ -9,12 +9,12 @@ import path from 'node:path';
 const NOT_NOTES = ['--', '.', ':(exclude)_huddle'];
 const SKIP = ['node_modules/', '.venv/', 'venv/', '__pycache__/', '.next/', '.DS_Store', '.env', '.env.*', '!.env.example', '*.pem', '*.key'];
 
-function git(args, { cwd, raw = false, okCodes = [0] } = {}) {
+function git(args, { cwd, raw = false, okCodes = [0], signal } = {}) {
   const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
   for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete env[k];
   const set = ['core.hooksPath=/dev/null', 'user.name=Huddle', 'user.email=huddle@localhost', 'commit.gpgsign=false', 'core.autocrlf=false', 'core.safecrlf=false', 'core.longpaths=true', 'core.quotepath=false', 'gc.auto=0'];
   return new Promise((resolve, reject) => execFile('git', [...set.flatMap(s => ['-c', s]), ...args],
-    { cwd, env, maxBuffer: 256 * 1024 * 1024, encoding: raw ? 'buffer' : 'utf8', windowsHide: true },
+    { cwd, env, signal, maxBuffer: 256 * 1024 * 1024, encoding: raw ? 'buffer' : 'utf8', windowsHide: true },
     (e, out, err) => {
       const code = e ? e.code : 0;
       if (code === 'ENOENT') return reject(new Error('Git is needed. Install it from https://git-scm.com and try again.'));
@@ -41,9 +41,12 @@ export class Workspace {
     this.lock = Promise.resolve();
   }
   g(...args) { return git([`--git-dir=${this.store}`, ...args]); }
+  copy(...args) { return git([`--git-dir=${this.store}`, 'worktree', 'add', '-q', ...args], { signal: this.signal }); }
 
   // A follow-up starts from the earlier result, so nothing has to be put in the folder first.
-  async create(from) {
+  // Copying a big folder can take minutes, so `signal` can stop it.
+  async create(from, signal) {
+    this.signal = signal;
     fs.mkdirSync(this.dir, { recursive: true });
     await git(['init', '-q', '--bare', '--object-format=sha1', this.store]);
     fs.mkdirSync(path.join(this.store, 'info'), { recursive: true });
@@ -51,18 +54,18 @@ export class Workspace {
     fs.writeFileSync(path.join(this.store, 'info', 'attributes'), '* -text -filter -ident -working-tree-encoding\n');
     if (from) {
       await this.g('fetch', '-q', '--no-tags', from.store, 'result:refs/heads/result'); this.base = from.base;
-      await this.g('worktree', 'add', '-q', this.main, 'result'); return;
+      await this.copy(this.main, 'result'); return;
     }
     const w = [`--git-dir=${this.store}`, `--work-tree=${this.folder}`];
-    await git([...w, 'add', '-A'], { cwd: this.folder });
+    await git([...w, 'add', '-A'], { cwd: this.folder, signal });
     const tree = await git([...w, 'write-tree'], { cwd: this.folder });
     this.base = await this.g('commit-tree', tree, '-m', 'Start');
-    await this.g('worktree', 'add', '-q', '-b', 'result', this.main, this.base);
+    await this.copy('-b', 'result', this.main, this.base);
   }
 
   async branch(id) {
     const dir = path.join(this.dir, 'helpers', id);
-    await this.serial(() => this.g('worktree', 'add', '-q', '-f', '-B', `helper-${id}`, dir, 'result'));
+    await this.serial(() => this.copy('-f', '-B', `helper-${id}`, dir, 'result'));
     fs.mkdirSync(path.join(dir, '_huddle'), { recursive: true });
     return dir;
   }

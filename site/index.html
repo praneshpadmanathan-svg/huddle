@@ -208,7 +208,7 @@ $('#copy').onclick = async e => { const b = e.currentTarget; try { await navigat
 // On Windows this starts Huddle if it's closed, then Huddle opens its own page. Elsewhere it goes to that page.
 $('#open').onclick = () => {
   if (win) location.href = 'huddle://open'; else open('http://127.0.0.1:4180/', '_blank', 'noopener');
-  setTimeout(() => { $('#late').innerHTML = 'Nothing opened? Use the Huddle icon on your desktop. If Huddle is already running, go to <a href="http://127.0.0.1:4180/" target="_blank" rel="noopener">its page</a>.'; $('#late').hidden = false; }, 2500);
+  setTimeout(() => { $('#late').innerHTML = (win ? 'Nothing opened? Open Start-Huddle.cmd from your downloads once, or <a href="/Start-Huddle.cmd" download="Start-Huddle.cmd">download it again</a>. If Huddle is already running, go to' : 'Nothing there? Use the Huddle icon on your desktop, or run the command again. If Huddle is already running, go to') + ' <a href="http://127.0.0.1:4180/" target="_blank" rel="noopener">its page</a>.'; $('#late').hidden = false; }, 2500);
 };
 }
 </script>

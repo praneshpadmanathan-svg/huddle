@@ -28,11 +28,13 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: node test/real-apps.mjs
+      # The real Claude Code and Codex finish a whole task, talking to a pretend server instead of a plan.
+      - run: node test/real-run.mjs
 
   # Does what a person on Windows does: opens the downloaded file, closes Huddle, and opens it again without downloading.
   windows-start:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     if: github.event_name == 'push'
     env:
       HUDDLE_SOURCE: github:${{ github.repository }}#${{ github.sha }}

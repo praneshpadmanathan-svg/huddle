@@ -11,7 +11,7 @@ const WIN = process.platform === 'win32';
 export async function install(id) {
   const p = PROVIDERS[id]; let r;
   if (p.pkg) {
-    const npm = which('npm'); if (!npm) throw new Error('npm is missing. Install Node.js again from nodejs.org.');
+    const npm = which('npm') || which('npm', { PATH: path.dirname(process.execPath) }); if (!npm) throw new Error('npm is missing. Install Node.js again from nodejs.org.');
     fs.mkdirSync(APPS, { recursive: true });
     if (!fs.existsSync(path.join(APPS, 'package.json'))) fs.writeFileSync(path.join(APPS, 'package.json'), '{"private":true}');
     r = await quick(npm, ['install', '--no-audit', '--no-fund', '--loglevel=error', `${p.pkg}@latest`], { cwd: APPS, timeout: 10 * 60e3 });

@@ -139,7 +139,7 @@ test('works in a folder that is already a git repo, without touching its history
 
 test('settings are checked', () => {
   assert.throws(() => readOptions({ ais: { claude: { model: 'x & calc' } } }, FOUR), /valid model/);
-  assert.throws(() => readOptions({}, []), /at least one AI/);
+  assert.throws(() => readOptions({}, []), /Connect at least one AI/); assert.throws(() => readOptions({ ais: { claude: { on: false } } }, ['claude']), /Switch on at least one AI/);
   assert.equal(readOptions({ maxHelpers: 999 }, FOUR).maxHelpers, 16);
   assert.ok(!PROVIDERS.claude.args({ access: 'edit' }).join(' ').includes('Bash'));
   assert.throws(() => new Run({ task: 'x', folder: os.homedir(), options: readOptions({}, FOUR), home: temp() }), /home folder/);
@@ -162,7 +162,31 @@ test('the dashboard refuses other sites and missing keys', async () => {
   const get = p => fetch(`http://127.0.0.1:${port}${p}`).then(r => r.status);
   for (const p of ['/', '/app.js', '/style.css', '/onest.woff2', '/logo.svg', '/logos/claude.svg']) assert.equal(await get(p), 200, p);
   assert.equal(await get('/logos/../../package.json'), 401); assert.equal(await get('/logos/%2e%2e%2f%2e%2e%2fpackage.json'), 401);
+  assert.equal(await ask({ 'x-huddle-key': s.key, host: `localhost:${port}` }), 403);
+  const plain = (path, host) => new Promise((ok, no) => { http.get({ host: '127.0.0.1', port, path, headers: { host } }, x => { x.resume(); ok(x); }).on('error', no); });
+  const typed = await plain('/', `localhost:${port}`); assert.equal(typed.statusCode, 302); assert.equal(typed.headers.location, `http://127.0.0.1:${port}/`);
+  assert.equal((await plain('//', `127.0.0.1:${port}`)).statusCode, 401); assert.equal(await get('/'), 200, 'still running after a broken address');
   s.stop();
+});
+
+test('many open tabs: only the newest three hold a connection, so the next one always loads', async () => {
+  const home = temp(), s = await serve({ home, folder: home, port: 0 }), at = `http://127.0.0.1:${s.server.address().port}`, tabs = [];
+  for (let i = 0; i < 5; i++) tabs.push((await fetch(`${at}/api/live`, { headers: { 'x-huddle-key': s.key } })).body.getReader());
+  for (const r of tabs.slice(0, 2)) { let text = ''; for (;;) { const { value, done } = await r.read(); if (done) break; text += new TextDecoder().decode(value); } assert.match(text, /\{"rest":true\}\n\n$/); }
+  const first = await tabs[4].read(); assert.ok(!first.done); s.stop();
+});
+
+test('folders: a missing one says so, and the home folder says why it cannot be used', async () => {
+  const home = temp(), gone = path.join(home, 'gone'), s = await serve({ home, folder: gone, port: 0 });
+  const ask = at => fetch(`http://127.0.0.1:${s.server.address().port}/api/folders`, { method: 'POST', headers: { 'x-huddle-key': s.key }, body: JSON.stringify({ at }) }).then(r => r.json());
+  assert.equal((await ask(gone)).error, `There is no folder at ${gone}`);
+  const start = await ask(''); assert.equal(start.at, os.homedir()); assert.match(start.no, /not your whole home folder/);
+  assert.equal((await ask(home)).no, ''); s.stop();
+});
+
+test('stop works while a folder is still being copied', async () => {
+  const { run } = make({ mode: 'solo', solo: 'claude' }); const done = run.go(); run.stop(); await done;
+  assert.equal(run.state.status, 'stopped'); assert.equal(run.state.error, ''); assert.equal(run.nodes.length, 0);
 });
 
 test('works with however many AIs are connected: one, two or six', async () => {

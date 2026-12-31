@@ -8,10 +8,14 @@ const h = (tag, props = {}, ...kids) => {
 };
 let key = location.hash.slice(1);
 try { if (key) { localStorage.setItem('huddle-key', key); history.replaceState(null, '', '/'); } else key = localStorage.getItem('huddle-key') || ''; } catch { /* private window */ }
+// Huddle's full link opened in this tab, or in another one while this tab had no key: start again with the key it brings.
+let locked = false;
+addEventListener('hashchange', () => location.reload()); addEventListener('storage', e => { if (locked && e.key === 'huddle-key') location.reload(); });
 
 let S = { ais: [], run: null, usage: { run: {}, today: {}, week: {}, limits: {} } }, resSig = '', folder = '', firstFolder = true, seenEnd = null;
 let P = { mode: 'auto', solo: '', lead: '', helpers: 3, saver: true, access: 'edit', ais: {} };
 try { P = { ...P, ...JSON.parse(localStorage.getItem('huddle') || '{}') }; } catch { /* nothing saved */ }
+if (!P.ais || typeof P.ais !== 'object') P.ais = {};
 const keep = () => { try { localStorage.setItem('huddle', JSON.stringify(P)); } catch { /* fine without it */ } };
 
 const COLORS = { claude: '#d97757', codex: '#151514', gemini: '#3b83f6', grok: '#151514', opencode: '#7d7d77', deepseek: '#4d6bfe', qwen: '#6156ec', kimi: '#1783ff', mistral: '#fa500f', copilot: '#1f8fd6' };
@@ -34,7 +38,8 @@ async function call(name, body = {}) {
   let r; try { r = await fetch(`/api/${name}`, { method: 'POST', headers: { 'x-huddle-key': key }, body: JSON.stringify(body) }); } catch { throw new Error('Huddle is closed. Open it again from its desktop icon.'); }
   const j = await r.json(); if (!r.ok) throw new Error(j.error); return j;
 }
-const problem = t => { $('problem').textContent = t; };
+// The message sits under the task box, so bring it into view when the button was further down.
+const problem = t => { $('problem').textContent = t; if (t) $('problem').scrollIntoView({ block: 'nearest' }); };
 
 // Rolls each digit to its new value, matching digits from the right so they stay in place.
 function roll(el, text) {
@@ -55,8 +60,9 @@ function makeBox(a, n) {
   b.el = h('article', { className: 'ai box', n }, h('div', { className: 'head' }, b.slot, h('label', { className: 'sw' }, b.sw, h('i'))), h('h3', {}, a.name), h('div', { className: 'num' }, b.odo, b.unit), b.lims, b.picks, b.foot);
   return b;
 }
+const looking = () => S.ais.some(a => a.checking);
 function drawBoxes() {
-  if (S.ais.some(a => a.checking)) return;
+  if (looking()) return;
   const U = S.usage, r = S.run, list = S.ais.filter(a => a.connected || U.run[a.id]);
   if (!on().some(a => a.id === P.solo)) P.solo = on()[0]?.id || '';
   for (const [id, b] of boxes) if (!list.some(a => a.id === id)) { b.el.remove(); boxes.delete(id); }
@@ -78,7 +84,7 @@ function drawBoxes() {
     if (b.text !== text || b.mark !== mark) { b.text = text; b.foot.title = text; if (b.mark !== mark) { b.mark = mark; b.foot.replaceChildren(h('span'), mark === 'dots' ? h('span', { className: 'dots' }, h('i'), h('i'), h('i')) : icon(mark, mark === 'check' ? 'tick' : '')); } b.foot.firstChild.textContent = text; }
     b.foot.classList.toggle('bad', !!out); b.foot.hidden = !text; b.picks.hidden = !!text && busy();
     const week = U.week[a.id]; b.odo.title = week?.cached ? `New tokens. In 7 days it also re-read ${num(week.cached)} it had already seen, which cost far less.` : '';
-    const ps = JSON.stringify([a.models, p.model, p.count, P.mode]); if (b.ps !== ps && !b.picks.contains(document.activeElement?.matches('input') ? document.activeElement : null)) { b.ps = ps; b.picks.replaceChildren(...drawPicks(a, p)); }
+    const ps = JSON.stringify([a.models, p.model, p.count, P.mode]); if (b.ps !== ps && !b.picks.contains(document.activeElement?.matches('input') ? document.activeElement : null)) { b.ps = ps; const at = b.picks.contains(document.activeElement) && document.activeElement.id; b.picks.replaceChildren(...drawPicks(a, p)); if (at) $(at)?.focus(); }
   });
 }
 
@@ -103,7 +109,7 @@ function ink(first) {
 
 const ENDED = { ready: 'Finished', answered: 'Finished', applied: "It's in your folder", failed: "It didn't work", stopped: 'Stopped' };
 // When a task ends while the page is in the background, the tab says so, and a notification too if they asked for one.
-let wasBusy = null, told = '';
+let wasBusy = null, told = '', stopping = '', live = false;
 function tell(r) {
   if (!document.hidden) return '';
   if (P.tell && 'Notification' in window && Notification.permission === 'granted') { const n = new Notification(ENDED[r.status], { body: r.task.slice(0, 120), icon: 'logo.svg' }); n.onclick = () => { window.focus(); n.close(); }; }
@@ -114,8 +120,9 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && to
 function drawRun() {
   const r = S.run, b = busy();
   document.body.classList.toggle('busy', !!b);
-  $('go').firstChild.textContent = b ? 'Stop' : 'Start'; $('go').disabled = !b && !on().length;
-  $('modehelp').textContent = b ? `${STATUS[r.status] || 'Working'}, ${clock(Date.now() - r.started)}. ${r.summary || 'You can leave this page. The work keeps going.'}` : `${HELP[P.mode]}${P.saver ? ' Token saver is on.' : ''}`;
+  const halt = b && stopping === r.id;
+  $('go').firstChild.textContent = halt ? 'Stopping' : b ? 'Stop' : 'Start'; $('go').disabled = halt || (!b && looking());
+  $('modehelp').textContent = !b && looking() ? 'Looking for your AIs. This can take a few seconds.' : b && r.status === 'preparing' && Date.now() - r.started > 6000 ? `Copying your folder, ${clock(Date.now() - r.started)}. A big folder takes longer.` : b ? `${STATUS[r.status] || 'Working'}, ${clock(Date.now() - r.started)}. ${r.summary || 'You can leave this page. The work keeps going.'}` : `${HELP[P.mode]}${P.saver ? ' Token saver is on.' : ''}`;
   if (r && wasBusy === r.id && !b) told = tell(r); wasBusy = b ? r.id : null;
   document.title = b ? `${STATUS[r.status] || 'Working'} · Huddle` : told ? `✓ ${told} · Huddle` : 'Huddle';
   if (!r) { if ($('res')) { $('run').replaceChildren(); resSig = ''; } return; }
@@ -138,7 +145,8 @@ function drawResult(r) {
   const say = h('span', { className: 'bad', role: 'alert' });
   const go = async name => { say.textContent = ''; try { const x = await call(name); if (x.clash) say.textContent = `You changed these files in the meantime, so nothing was written: ${x.clash.join(', ')}`; else if (x.skipped?.length) problem(`Left out for safety: ${x.skipped.join(', ')}`); } catch (e) { say.textContent = e.message; } };
   const chunks = r.diff.split(/^(?=diff --git )/m).filter(c => c.startsWith('diff')), n = r.files.length;
-  const more = h('input', { id: 'follow', autocomplete: 'off', placeholder: 'Ask for a change', 'aria-label': 'Ask for a change', oninput: e => { send.disabled = !e.target.value.trim(); } }), send = h('button', { className: 'quiet', disabled: true }, 'Send');
+  const typed = drawResult.id === r.id && $('follow')?.value || ''; drawResult.id = r.id;
+  const more = h('input', { id: 'follow', value: typed, autocomplete: 'off', placeholder: 'Ask for a change', 'aria-label': 'Ask for a change', oninput: e => { send.disabled = !e.target.value.trim(); } }), send = h('button', { className: 'quiet', disabled: !typed.trim() }, 'Send');
   $('res').replaceChildren(h('div', { className: 'res box' }, h('div', { className: 'top' }, h('div', {}, h('h2', {}, ENDED[r.status]), h('p', { className: 'soft' }, `${clock(r.ended - r.started)}${n ? `, ${n} ${n === 1 ? 'file' : 'files'}` : ''}${r.status === 'ready' ? '. Your folder has not changed yet.' : ''}`)), h('div', { className: 'id' }, h('div', { className: 'cluster' }, [...new Set(r.nodes.filter(x => x.status === 'done').map(x => x.ai))].map(id => tile(byId(id), 40, pick(id).model))), h('button', { type: 'button', className: 'quiet', onclick: () => call('clear').catch(e => problem(e.message)) }, 'Clear'))),
     h('p', { className: 'asked', title: r.task }, r.task),
     r.error ? h('p', { className: 'bad answer' }, r.error) : null, r.answer ? h('p', { className: 'answer' }, r.answer) : null,
@@ -173,27 +181,31 @@ function drawOptions() {
     field('access', 'What they may do', choose([['edit', 'Edit files'], ['run', 'Edit files and run commands']], P.access, v => { P.access = v; warn.hidden = v !== 'run'; })), warn);
 }
 function drawConnect() {
+  // Live updates redraw this window, so keep what was typed and where it was scrolled.
+  const old = $('box').open && $('box').dataset.is === 'connect' && { open: $('box').querySelector('details').open, name: $('addname').value, cmd: $('addcmd').value, at: document.activeElement?.id, top: $('box').scrollTop };
   const bad = h('p', { className: 'bad', role: 'alert' });
-  const go = (name, body) => call(name, body).then(() => setTimeout(() => $('box').open && drawConnect(), 350)).catch(e => { bad.textContent = e.message; });
-  const an = h('input', { autocomplete: 'off', placeholder: 'Aider' }), ac = h('input', { autocomplete: 'off', spellcheck: false, placeholder: 'aider --yes --message-file {prompt_file}' });
+  const go = (name, body) => call(name, body).then(() => setTimeout(() => $('box').open && $('box').dataset.is === 'connect' && drawConnect(), 350)).catch(e => { bad.textContent = e.message; bad.scrollIntoView({ block: 'nearest' }); });
+  const an = h('input', { autocomplete: 'off', placeholder: 'Aider', value: old?.name || '' }), ac = h('input', { autocomplete: 'off', spellcheck: false, placeholder: 'aider --yes --message-file {prompt_file}', value: old?.cmd || '' });
   box(h('div', { className: 'top' }, h('h2', {}, 'Connect an AI'), closer()),
     h('p', { className: 'soft', style: 'margin-bottom:14px' }, 'Set up installs that company\'s own app and opens its sign-in page. After that Huddle uses your plan. It never sees your passwords.'),
-    S.ais.map(a => h('div', { className: 'row', c: color(a) }, tile(a, 44), h('div', {}, h('h3', {}, a.name), h('p', { className: a.bad ? 'bad' : '' }, a.bad || (a.step === 'install' ? 'Installing its app. This can take a few minutes.' : a.step === 'login' ? 'Finish signing in, in the window that opened.' : a.can && a.connected ? `Connected. ${a.planNote || a.about || ''}` : a.custom && !a.can ? 'Not found on this computer.' : a.planNote || a.about || 'Ready to connect'))),
+    S.ais.map(a => h('div', { className: 'row', c: color(a) }, tile(a, 44), h('div', {}, h('h3', {}, a.name), h('p', { className: a.bad ? 'bad' : '' }, a.bad || (a.step === 'install' ? 'Installing its app. This can take a few minutes.' : a.step === 'login' ? 'Finish signing in, in the window that opened.' : a.can && a.connected ? `Connected. ${a.planNote || a.about || ''}` : a.checking ? 'Looking for it' : a.custom && !a.can ? 'Not found on this computer.' : a.planNote || a.about || 'Ready to connect'))),
       !a.can && a.setsUp ? h('button', { type: 'button', className: a.step === 'install' ? 'quiet' : 'main', disabled: a.step === 'install', onclick: () => go('setup', { id: a.id }) }, a.step === 'install' ? 'Installing…' : a.step === 'login' ? 'Open it again' : a.installed ? 'Sign in' : 'Set up') : null,
       a.custom ? h('button', { type: 'button', className: 'quiet', onclick: () => go('remove', { id: a.id }) }, 'Remove') : null,
       a.can ? h('label', { className: 'sw', style: 'margin:0' }, h('input', { type: 'checkbox', checked: a.connected, 'aria-label': `Connect ${a.name}`, onchange: e => go('connect', { id: a.id, on: e.target.checked }) }), h('i')) : null)),
-    h('button', { type: 'button', className: 'quiet', style: 'margin:6px 0 20px', onclick: e => { e.target.textContent = 'Looking…'; go('check'); } }, 'Look again'),
-    h('details', {}, h('summary', {}, h('h3', {}, 'Add any other AI')), h('form', { onsubmit: e => { e.preventDefault(); go('add', { name: an.value, command: ac.value }); } },
+    h('button', { type: 'button', className: 'quiet', style: 'margin:6px 0 20px', onclick: e => { e.target.textContent = 'Looking…'; go('check').then(() => { e.target.textContent = 'Look again'; }); } }, 'Look again'),
+    h('details', { open: !!old?.open }, h('summary', {}, h('h3', {}, 'Add any other AI')), h('form', { onsubmit: e => { e.preventDefault(); const x = { name: an.value, command: ac.value }; go('add', x).then(() => { if (!bad.textContent) $('addname').value = $('addcmd').value = ''; }); } },
       h('p', { className: 'soft' }, "For an AI that runs in a terminal. Huddle sends it the task as input. If it needs a file instead, write {prompt_file} where the file goes. Huddle can't limit what an AI you add here is allowed to do."),
       field('addname', 'Name', an), field('addcmd', 'Command', ac), h('button', { className: 'main', style: 'margin:18px 0 8px' }, 'Add'))), bad); $('box').dataset.is = 'connect';
+  if (old) { $('box').scrollTop = old.top; if (old.at) $(old.at)?.focus({ preventScroll: true }); }
 }
 const setFolder = f => { folder = f; if (!S.demo) { P.folder = f; keep(); } $('foldername').textContent = f ? f.split(/[\\/]/).filter(Boolean).at(-1) || f : 'Pick a folder'; $('browse').title = f; };
-async function drawFolders(at) {
-  let f; try { f = await call('folders', { at }); } catch (e) { if (at) return drawFolders(''); return problem(e.message); }
+async function drawFolders(at, bad = '') {
+  let f; try { f = await call('folders', { at }); } catch (e) { if (at) return drawFolders('', e.message); return problem(e.message); }
   const path = h('input', { value: f.at, autocomplete: 'off', spellcheck: false, onchange: e => drawFolders(e.target.value) });
-  box(h('div', { className: 'top' }, h('h2', {}, 'Project folder'), closer()), field('path', 'Where it is', path),
+  box(h('div', { className: 'top' }, h('h2', {}, 'Project folder'), closer()), field('path', 'Where it is', path), bad ? h('p', { className: 'bad', role: 'alert', style: 'margin-top:8px' }, bad) : null,
     h('div', { className: 'list' }, f.up !== f.at ? h('button', { type: 'button', onclick: () => drawFolders(f.up) }, 'Up one folder') : null, f.list.map(n => h('button', { type: 'button', onclick: () => drawFolders(`${f.at.replace(/[\\/]$/, '')}${f.at.includes('\\') ? '\\' : '/'}${n}`) }, n))),
-    h('button', { type: 'button', className: 'main', onclick: () => { setFolder(f.at); $('box').close(); } }, 'Use this folder'));
+    f.no ? h('p', { className: 'soft', style: 'margin-bottom:14px' }, f.no) : null,
+    h('button', { type: 'button', className: 'main', disabled: !!f.no, onclick: () => { problem(''); setFolder(f.at); $('box').close(); } }, 'Use this folder'));
 }
 
 const when = t => { const d = new Date(t), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5); return days < 1 ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : days === 1 ? 'Yesterday' : d.toLocaleDateString([], { month: 'short', day: 'numeric' }); };
@@ -206,15 +218,16 @@ async function drawPast() {
 $('past').onclick = drawPast; $('update').onclick = e => { e.target.textContent = 'Updating…'; call('update').catch(x => { e.target.textContent = 'Update'; problem(x.message); }); }; $('connect').onclick = drawConnect; $('browse').onclick = () => drawFolders(folder); $('more').onclick = drawOptions;
 document.querySelector(`[name=mode][value=${HELP[P.mode] ? P.mode : 'auto'}]`).checked = true; P.mode = HELP[P.mode] ? P.mode : 'auto'; P.access = 'edit';
 $('modes').onchange = e => { P.mode = e.target.value; keep(); ink(); draw(); };
-$('task').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !busy()) $('ask').requestSubmit(); };
-function begin(what, over = {}) {
-  problem(''); const ais = {}; for (const a of on()) { const p = pick(a.id); ais[a.id] = { on: p.on !== false, model: p.model, count: p.count }; }
+// Enter starts, Shift and Enter makes a new line. Enter that finishes a word in Japanese or Chinese typing doesn't start anything.
+$('task').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!busy()) $('ask').requestSubmit(); } };
+async function begin(what, over = {}) {
+  problem(''); if (looking()) return problem('Huddle is still looking for your AIs. Try again in a moment.'); if (S.ais.length && !on().length) return drawConnect(); const ais = {}; for (const a of on()) { const p = pick(a.id); ais[a.id] = { on: p.on !== false, model: p.model, count: p.count }; }
   return call('start', { ...what, options: { mode: P.mode, solo: P.solo, lead: P.lead, maxHelpers: P.helpers, saver: P.saver, access: P.access, ais, ...over } }).catch(x => problem(x.message));
 }
 $('ask').onsubmit = e => {
   e.preventDefault(); problem('');
-  if (busy()) return call('stop').catch(x => problem(x.message));
-  begin({ task: $('task').value, folder }).then(() => { if (!$('task').value.trim()) $('task').focus(); });
+  if (busy()) { stopping = S.run.id; drawRun(); return call('stop').catch(x => { stopping = ''; problem(x.message); }); }
+  begin({ task: $('task').value, folder }).then(() => { if (!$('task').value.trim() && !$('box').open) $('task').focus(); });
 };
 $('box').onclick = e => { if (e.target === $('box')) $('box').close(); };
 new ResizeObserver(() => ink(true)).observe($('modes')); document.fonts?.ready.then(() => ink(true));
@@ -228,19 +241,22 @@ function draw() {
   // Keep the connect window up to date while something installs or signs in.
   const step = S.ais.map(a => `${a.id}${a.step || ''}${a.bad || ''}${a.connected}`).join(); if (step !== draw.step) { if (draw.step && $('box').open && $('box').dataset.is === 'connect') drawConnect(); draw.step = step; }
 }
+// Resolves when this tab is the one being looked at.
+const looked = () => new Promise(ok => { const see = () => { if (document.hidden || !document.hasFocus()) return; removeEventListener('focus', see); document.removeEventListener('visibilitychange', see); ok(); }; addEventListener('focus', see); document.addEventListener('visibilitychange', see); see(); });
 async function listen() {
   for (;;) {
     try {
       const r = await fetch('/api/live', { headers: { 'x-huddle-key': key } });
-      if (r.status === 401) { $('offline').textContent = 'Open Huddle from its desktop icon once, and this page will work again.'; $('offline').hidden = false; return; }
+      if (r.status === 401) { locked = true; $('ask').hidden = $('connect').hidden = true; $('offline').textContent = 'Open Huddle from its desktop icon once, and this page will work again.'; $('offline').hidden = false; return; }
       $('offline').hidden = true;
-      const read = r.body.pipeThrough(new TextDecoderStream()).getReader(); let buf = '';
-      for (;;) { const { value, done } = await read.read(); if (done) break; buf += value; const parts = buf.split('\n\n'); buf = parts.pop(); if (parts.length) { S = JSON.parse(parts.at(-1).slice(6)); draw(); } }
+      const read = r.body.pipeThrough(new TextDecoderStream()).getReader(); let buf = '', rest = false;
+      for (;;) { const { value, done } = await read.read(); if (done) break; buf += value; const parts = buf.split('\n\n'); buf = parts.pop(); if (!parts.length) continue; const x = JSON.parse(parts.at(-1).slice(6)); if (x.rest) { rest = true; break; } S = x; live = true; draw(); }
+      live = false; if (rest) { document.title = 'Huddle'; await new Promise(x => setTimeout(x, 1000)); await looked(); continue; }
     } catch { /* try again below */ }
-    $('offline').hidden = false; await new Promise(x => setTimeout(x, 2000));
+    live = false; $('offline').hidden = false; await new Promise(x => setTimeout(x, 2000));
   }
 }
-setInterval(() => { if (S.run && !S.run.ended) drawRun(); }, 1000);
+setInterval(() => { if (live && S.run && !S.run.ended) drawRun(); }, 1000);
 document.addEventListener('toggle', () => S.run && $('log') && drawLog(S.run), true);
 $('task').value = P.task || ''; $('task').oninput = e => { P.task = e.target.value; keep(); };
 listen();

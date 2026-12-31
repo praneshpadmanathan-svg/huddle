@@ -19,7 +19,7 @@ export function readOptions(o = {}, ready = []) {
     ais[id] = { on: a.on !== false && ready.includes(id), model: a.model || '', effort: PROVIDERS[id].efforts.includes(a.effort) ? a.effort : '', count: clamp(a.count, 1, 4, 1) };
   }
   const on = AI_IDS.filter(id => ais[id].on);
-  if (mode !== 'solo' && !on.length) throw new Error('Connect at least one AI first.');
+  if (mode !== 'solo' && !on.length) throw new Error(ready.length ? 'Switch on at least one AI first.' : 'Connect at least one AI first.');
   if (mode === 'solo' && o.solo && !ready.includes(o.solo)) throw new Error(`${PROVIDERS[o.solo]?.name || o.solo} is not connected.`);
   const solo = o.solo || on[0];
   if (!solo) throw new Error('Connect at least one AI first.');
@@ -233,7 +233,7 @@ export class Run extends EventEmitter {
   async go() {
     const timer = setInterval(() => this.board(), 1500);
     try {
-      await this.ws.create(this.from?.state.status === 'ready' ? this.from.ws : null); this.from = null; this.keep();
+      await this.ws.create(this.from?.state.status === 'ready' ? this.from.ws : null, this.stopper.signal); this.from = null; this.keep();
       const works = () => this.nodes.filter(n => n.kind === 'work');
       if (this.o.mode === 'solo') {
         const a = this.o.ais[this.o.solo];
