@@ -301,7 +301,7 @@ export function runAI({ ai, model, effort, access, saver = true, prompt, cwd, on
       if (buf) line(buf);
       const stopped = !!signal?.aborted;
       let error = stopped ? 'Stopped' : timedOut ? 'Took too long and was stopped' : s.error;
-      if (!error && (code !== 0 || !s.done)) error = isOld(errText) ? `Your ${p.app} doesn't know an option Huddle needs, so it is probably too old. Update it${p.update ? ` by running: ${p.update}` : ''}` : s.lastError || errText.trim().split('\n').slice(-3).join(' ') || `${p.app} closed early (code ${code})`;
+      if (!error && (code !== 0 || !s.done)) error = isOld(errText) ? `Your ${p.app} doesn't know an option Huddle needs, so it is probably too old. Update it${p.update ? ` by running: ${p.update}` : ''}` : s.lastError || errText.trim().split('\n').filter(l => !/^warning:/i.test(l)).slice(-3).join(' ') || `${p.app} closed early (code ${code})`;
       finish({ ok: !error, text: (s.text || '').trim(), error: error && short(error, 400), usage: s.usage, stopped });
     });
   });

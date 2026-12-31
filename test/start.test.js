@@ -79,8 +79,10 @@ test('start: an unexpected problem is logged and Huddle stays open', async () =>
 });
 
 test('start: a copy with missing files says so in the window, in a file and in the log', async () => {
-  const home = temp(), a = launch(copy((e, dir) => fs.rmSync(path.join(dir, 'src', 'engine.js'))), home, await freePort());
-  assert.equal(await a.done, 1); assert.match(a.text, /Huddle couldn't start\./); assert.match(fs.readFileSync(path.join(home, '.huddle', 'problem.txt'), 'utf8'), /engine\.js/); assert.match(read(home), /could not start: ERR_MODULE_NOT_FOUND/);
+  const home = temp(), ok = path.join(home, '.huddle', 'app', 'ok'); fs.mkdirSync(path.dirname(ok), { recursive: true }); fs.writeFileSync(ok, '');
+  const a = launch(copy((e, dir) => fs.rmSync(path.join(dir, 'src', 'engine.js'))), home, await freePort());
+  assert.equal(await a.done, 1); assert.match(a.text, /Huddle couldn't start\./); assert.match(fs.readFileSync(path.join(home, '.huddle', 'problem.txt'), 'utf8'), /engine\.js/); assert.match(read(home), /could not start: ERR_MODULE_NOT_FOUND/); assert.ok(!fs.existsSync(ok), 'the next start downloads a fresh copy');
+  const b = launch(copy((e, dir) => fs.rmSync(path.join(dir, 'src'), { recursive: true })), home, await freePort()); assert.equal(await b.done, 1); assert.match(b.text, /files are missing/);
 });
 
 test('start: when the usual folder is Huddle\'s own code, it works in Huddle Projects', async () => {

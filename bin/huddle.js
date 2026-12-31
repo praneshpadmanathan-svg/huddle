@@ -46,11 +46,13 @@ if (v.folder && folder.toLowerCase() === path.join(os.homedir(), 'Huddle').toLow
 if (v.folder) fs.mkdirSync(folder, { recursive: true });
 
 // A problem is logged and said in plain words. Once Huddle is open, one that nobody expected must not close it.
-const { describe, log, logTo } = await import('../src/log.js');
+const { describe, log, logTo } = await import('../src/log.js').catch(() => ({ describe: String, log() {}, logTo() {} }));
 let isOpen = false;
 const oops = e => {
   log(`${isOpen ? 'problem' : 'could not start'}: ${describe(e)}`); if (isOpen) return;
-  const text = `Huddle couldn't start. ${e?.message || e}`; console.error(`\n  ${text}\n`);
+  // With files missing, Start-Huddle.cmd gets a fresh copy next time.
+  const lost = e?.code === 'ERR_MODULE_NOT_FOUND' || (e?.code === 'ENOENT' && /huddle-ai/.test(e.path)); if (lost) fs.rmSync(path.join(home, 'app', 'ok'), { force: true });
+  const text = `Huddle couldn't start. ${lost ? 'Some of its files are missing. Open Huddle again and it gets a fresh copy.\n  ' : ''}${e?.message || e}`; console.error(`\n  ${text}\n`);
   try { fs.writeFileSync(path.join(home, 'problem.txt'), `${text}\r\n`); } catch { /* it's in the window too */ }
   process.exit(1);
 };

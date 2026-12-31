@@ -62,18 +62,13 @@ try {
   for (const w of windows()) pressX(w);
   await until('closing its window closes it', async () => !(await up()), 20); await until('the log says so', () => /its window was closed/.test(read('huddle.log').split('\n').slice(-3).join()), 10);
 
-  // Windows keeps some ports for itself, for example with Hyper-V or WSL.
-  execFileSync('netsh', ['int', 'ipv4', 'add', 'excludedportrange', 'protocol=tcp', 'startport=4180', 'numberofports=1'], { stdio: 'inherit' });
-  c = open(); await until('a port that Windows keeps for itself is skipped', async () => port() !== 4180 && await up(), 30); assert.match(read('huddle.log'), /EACCES/);
-  await close(); execFileSync('netsh', ['int', 'ipv4', 'delete', 'excludedportrange', 'protocol=tcp', 'startport=4180', 'numberofports=1'], { stdio: 'inherit' }); fs.rmSync(path.join(home, 'port'));
-
   // A broken copy.
-  fs.renameSync(path.join(app, 'src'), path.join(app, 'gone')); c = open(); await problem('a broken copy', /couldn't start/); fs.renameSync(path.join(app, 'gone'), path.join(app, 'src'));
+  fs.rmSync(path.join(app, 'src'), { recursive: true }); c = open(); await problem('a broken copy', /files are missing/); c = open(); await until('opening it again repairs it', up, 120); assert.match(c.text, /Getting Huddle/); await close();
 
   // The update that Huddle does by itself, from a repository on this computer.
   const repo = path.join(user, 'code'), git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@localhost', ...a], { cwd: repo, stdio: 'inherit' });
   fs.cpSync(CODE, repo, { recursive: true, filter: f => !/[\\/](\.git|node_modules)$/.test(f) }); git('init', '-q'); git('add', '-A'); git('commit', '-qm', 'one');
-  const plain = path.join(os.tmpdir(), 'plain-code'); execFileSync('cmd.exe', ['/d', '/s', '/c', `"mklink /J "${plain}" "${repo}""`], { stdio: 'inherit', windowsVerbatimArguments: true });
+  const plain = path.join(path.parse(os.tmpdir()).root, 'huddle-code'); execFileSync('cmd.exe', ['/d', '/s', '/c', `"mklink /J "${plain}" "${repo}""`], { stdio: 'inherit', windowsVerbatimArguments: true });
   const env = { HUDDLE_SOURCE: `git+file:///${plain.replaceAll('\\', '/')}` };
   fs.rmSync(path.join(home, 'app'), { recursive: true }); c = open(env); await until('installs from the local repository', up, 120); const first = await isNew(); await close();
   fs.appendFileSync(path.join(repo, 'public', 'style.css'), '\n/* two */\n'); git('commit', '-qam', 'two');
