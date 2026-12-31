@@ -34,7 +34,8 @@ for (const [ai, access, most, viaShell, ask] of [['claude', 'edit', 24000, false
     if (wrong.length) console.log(n.says, n.usage, asked.map(a => `${a.url} ${a.model} ${a.names}`), JSON.stringify(asked.at(-1)?.body.input || asked.at(-1)?.body.messages)?.slice(-1500));
   } catch (e) { bad++; console.log(`PROBLEM: ${ai}: ${e.message}`); }
 }
+const said = fs.readFileSync(path.join(logs, 'huddle.log'), 'utf8');
 api.close(); api.closeAllConnections(); try { fs.rmSync(me, { recursive: true, force: true, maxRetries: 5 }); } catch { /* still in use */ }
-const said = fs.readFileSync(path.join(logs, 'huddle.log'), 'utf8'); console.log(said);
+console.log(said);
 if (!/ChatGPT's app is ready/.test(said) || /ordinary way/.test(said)) { bad++; console.log("PROBLEM: ChatGPT's app was not kept open"); }
 process.exit(bad ? 1 : 0);
