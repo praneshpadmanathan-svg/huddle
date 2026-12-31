@@ -13,7 +13,7 @@ START EACH RUN LIKE THIS
 THE LIST, IN ORDER
 1. Bugs. Run `node bin/huddle.js demo` and use it like a new user who is impatient: start, stop, leave the page, come back, refresh, change models, change folder, undo, close it and open it again. Fix what breaks or confuses.
 2. Fewer tokens. See TOKENS below.
-3. Try the newer parts hard and fix what breaks: follow-ups (Ask for a change), past tasks, Try again, the buttons on a failed task, and the notification in Options.
+3. Try the newer parts hard and fix what breaks: the live preview (What it built), ChatGPT's kept-open app (src/codex-server.js), follow-ups (Ask for a change), past tasks, Try again, the buttons on a failed task, and the notification in Options.
 4. Drop files or a screenshot onto the task box.
 5. If an AI in a team is signed out or out of usage, show it on that AI's box with one button that helps.
 6. Accessibility: do everything with only a keyboard, and check that text is easy to read in light and dark.

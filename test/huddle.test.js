@@ -27,7 +27,7 @@ function make(options, task = 'Build a study timer') {
 const works = run => run.nodes.filter(n => n.kind === 'work');
 
 test('auto: plans, works together, then adds a helper', async () => {
-  const { run, folder, home } = make({ mode: 'auto', maxHelpers: 6 });
+  const { run, folder, home } = make({ mode: 'auto', maxHelpers: 6, verify: true });
   await run.go();
   assert.equal(run.state.status, 'ready', run.state.error);
   assert.equal(works(run).length, 5);
@@ -319,4 +319,32 @@ test('a task saved by the first version, or a damaged one, never stops Huddle fr
       const list = await fetch(`${at}/api/history`, { method: 'POST', headers: { 'x-huddle-key': s.key }, body: '{}' }); assert.deepEqual(await list.json(), []);
     } finally { s.stop(); }
   }
+});
+
+test('split work ends when the parts are done, unless a last check was asked for', async () => {
+  const { run } = make({ mode: 'team' }); await run.go(); assert.equal(run.state.status, 'ready', run.state.error);
+  assert.deepEqual([...new Set(run.nodes.map(n => n.kind))], ['plan', 'work']); assert.ok(run.nodes.every(n => n.kind === 'plan' || n.round === 1)); assert.match(run.state.answer, /Built index\.html/);
+});
+
+test('greetings and short questions think briefly, real work does not', async () => {
+  const { simple } = await import('../src/engine.js');
+  for (const t of ['hi', 'What does app.js do?', 'thanks']) assert.ok(simple(t), t);
+  for (const t of ['Build a study timer', 'Can you fix the login page?', 'dark mode for the settings page', 'make it pop']) assert.ok(!simple(t), t);
+});
+
+test('preview: shows what was built, and nothing else', async () => {
+  const { Preview, firstPage, pictures } = await import('../src/preview.js');
+  const home = temp(), root = path.join(home, 'built'); fs.mkdirSync(path.join(root, 'pages', 'a b'), { recursive: true }); fs.mkdirSync(path.join(root, '_huddle')); fs.mkdirSync(path.join(root, '.git'));
+  const put = (f, t = 'x') => fs.writeFileSync(path.join(root, f), t); put('index.html', '<h1>Hi</h1>'); put('style.css'); put('pages/a b/index.html', 'deep'); put('_huddle/rules.md'); put('.git/config'); put('.env', 'SECRET'); put('pic.png'); fs.writeFileSync(path.join(home, 'outside.txt'), 'private');
+  try { fs.symlinkSync(path.join(home, 'outside.txt'), path.join(root, 'link.txt')); } catch { /* Windows needs rights for this */ }
+  assert.equal(firstPage(root, ['style.css']), 'index.html'); assert.equal(firstPage(root, ['pages/a b/index.html', 'style.css']), 'pages/a b/index.html'); assert.equal(firstPage(root, ['notes.md']), ''); assert.equal(firstPage(root, ['gone.html']), ''); assert.deepEqual(pictures(root, ['pic.png', 'gone.png']), ['pic.png']);
+  const v = await new Preview().listen(), ask = (p, headers = {}) => fetch(v.at + p, { headers, redirect: 'manual' });
+  try {
+    assert.equal((await ask('/')).status, 403, 'not without the private address'); assert.equal((await ask('/_open/wrong/run1/')).status, 403);
+    const r = await fetch(v.open('run1', root) + 'index.html', { redirect: 'manual' }), cookie = r.headers.get('set-cookie').split(';')[0]; assert.equal(r.status, 302); assert.match(r.headers.get('set-cookie'), /HttpOnly; SameSite=Strict/);
+    const page = await ask('/', { cookie }); assert.equal(await page.text(), '<h1>Hi</h1>'); assert.match(page.headers.get('content-type'), /text\/html/); assert.equal(await (await ask('/pages/a%20b/', { cookie })).text(), 'deep'); assert.equal((await ask('/style.css', { cookie })).headers.get('content-type'), 'text/css; charset=utf-8');
+    for (const bad of ['/.env', '/.git/config', '/_huddle/rules.md', '/link.txt', '/..%2foutside.txt', '/%2e%2e/outside.txt', '/..%5coutside.txt', '/nothing.html']) { const x = await ask(bad, { cookie }); assert.ok([403, 404].includes(x.status), bad); assert.doesNotMatch(await x.text(), /private|SECRET/); }
+    assert.equal((await ask('/', { cookie: cookie.replace('run1', 'run2') })).status, 403);
+    const other = await new Promise(ok => http.get({ port: v.port, host: '127.0.0.1', path: '/', headers: { host: 'evil.example', cookie } }, x => ok(x.statusCode))); assert.equal(other, 403);
+  } finally { v.stop(); }
 });

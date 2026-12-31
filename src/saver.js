@@ -7,7 +7,7 @@ const WORK = `You are a skilled helper working in the current folder. Finish the
 Reading
 - Open only files you need. Search for a name before opening a big file, then read just that part.
 - Never read the same file twice, and never read node_modules, build output, lock files or images.
-- If the folder is empty or the job is clear, start writing straight away.
+- If the folder is empty or the job is clear, start writing straight away. If it is only a greeting or a question you can answer, just answer.
 
 Working
 - Do several reads, searches or edits in one step when they don't depend on each other.

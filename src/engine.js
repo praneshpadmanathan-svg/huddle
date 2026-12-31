@@ -26,7 +26,7 @@ export function readOptions(o = {}, ready = []) {
   if (mode === 'solo') ais[solo].on = true;
   return {
     mode, ais, solo, lead: on.includes(o.lead) ? o.lead : on[0] || solo, access: o.access === 'run' ? 'run' : 'edit',
-    maxHelpers: clamp(o.maxHelpers, 1, 16, 3), atOnce: clamp(o.atOnce, 1, 8, 4), maxRounds: 2, saver: o.saver !== false,
+    maxHelpers: clamp(o.maxHelpers, 1, 16, 3), atOnce: clamp(o.atOnce, 1, 8, 4), maxRounds: 2, saver: o.saver !== false, verify: !!o.verify,
   };
 }
 
@@ -38,6 +38,8 @@ const why = (error, { ai, model }) => {
   if (isLogin(error)) return { kind: 'login', ai, text: `${name} needs you to sign in again.` };
   return { kind: 'other', ai, text: error };
 };
+// A greeting or a short question doesn't need long thinking.
+export const simple = t => t.length < 120 && !/\b(make|build|create|add|fix|write|change|update|remove|design|code|implement|turn|convert|refactor)\b/i.test(t) && (t.trim().endsWith('?') || t.trim().split(/\s+/).length <= 3);
 const KEEP = 30, FIELDS = ['status', 'started', 'ended', 'summary', 'answer', 'error', 'files', 'diff', 'fix'];
 
 export class Run extends EventEmitter {
@@ -97,7 +99,7 @@ export class Run extends EventEmitter {
     for (;;) {
       node.status = 'working'; node.started ||= Date.now(); tried.add(node.ai); this.changed();
       const r = await runAI({
-        ai: node.ai, model: node.model, effort: node.effort || (this.o.saver && ['claude', 'codex'].includes(node.ai) && !/haiku/.test(node.model) ? (access === 'none' ? 'low' : 'medium') : ''), access, saver: this.o.saver, cwd, signal: this.stopper.signal,
+        ai: node.ai, model: node.model, effort: node.effort || (this.o.saver && ['claude', 'codex'].includes(node.ai) && !/haiku/.test(node.model) ? (access === 'none' || simple(this.task) ? 'low' : 'medium') : ''), access, saver: this.o.saver, cwd, signal: this.stopper.signal,
         prompt: typeof prompt === 'function' ? prompt() : prompt,
         onSay: t => { if (t && t !== node.says.at(-1)) { node.says.push(t); if (node.says.length > 60) node.says.shift(); this.changed(); } },
         onLimit: l => { this.usage.setLimit(node.ai, l); this.changed(); },
@@ -252,7 +254,8 @@ export class Run extends EventEmitter {
           this.set({ status: 'working' });
           await this.workAll(batch);
           if (this.stopper.signal.aborted || works().every(n => n.status !== 'done')) break;
-          if (works().length === 1) break; // one helper was enough, so there is nothing to combine or compare
+          // The parts are already combined. Checking them again takes longer than most tasks, so it's a choice.
+          if (works().length === 1 || !this.o.verify) break; // one helper was enough, so there is nothing to combine or compare
           this.set({ status: 'checking', files: (await this.ws.diff()).files });
           const left = (this.o.mode === 'team' ? room + this.seats.length : room) - works().length, last = round >= this.o.maxRounds;
           const node = this.leadNode('check', 'Check it all together', round);
@@ -268,7 +271,7 @@ export class Run extends EventEmitter {
       const stopped = this.stopper.signal.aborted;
       if (!good.length) return this.set({ status: stopped ? 'stopped' : 'failed', fix: stopped ? null : this.problem, error: stopped ? '' : works().find(n => n.error)?.error || 'No helper finished.' });
       const answer = this.state.answer || (good.length === 1 ? good[0].report : good.map(n => `${n.title}: ${n.report}`).join('\n\n'));
-      this.set({ status: d.files.length ? 'ready' : 'answered', answer, files: d.files, diff: d.text, error: stopped ? 'Stopped early. This is what was finished.' : '' });
+      this.set({ status: d.files.length ? 'ready' : 'answered', answer, files: d.files, diff: d.text, error: stopped ? 'Stopped early. This is what was finished.' : works().filter(n => n.status === 'failed').map(n => `${n.who} didn't finish "${n.title}": ${n.error}`).join(' ') });
     } catch (e) {
       const stopped = this.stopper.signal.aborted;
       this.set({ status: stopped ? 'stopped' : 'failed', fix: stopped ? null : this.problem, error: stopped ? '' : e.message });

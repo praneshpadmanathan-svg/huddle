@@ -13,7 +13,7 @@ let locked = false;
 addEventListener('hashchange', () => location.reload()); addEventListener('storage', e => { if (locked && e.key === 'huddle-key') location.reload(); });
 
 let S = { ais: [], run: null, usage: { run: {}, today: {}, week: {}, limits: {} } }, resSig = '', folder = '', firstFolder = true, seenEnd = null;
-let P = { mode: 'auto', solo: '', lead: '', helpers: 3, saver: true, access: 'edit', ais: {} };
+let P = { mode: 'auto', solo: '', lead: '', helpers: 3, saver: true, verify: false, access: 'edit', ais: {} };
 try { P = { ...P, ...JSON.parse(localStorage.getItem('huddle') || '{}') }; } catch { /* nothing saved */ }
 if (!P.ais || typeof P.ais !== 'object') P.ais = {};
 const keep = () => { try { localStorage.setItem('huddle', JSON.stringify(P)); } catch { /* fine without it */ } };
@@ -150,10 +150,20 @@ function drawResult(r) {
   $('res').replaceChildren(h('div', { className: 'res box' }, h('div', { className: 'top' }, h('div', {}, h('h2', {}, ENDED[r.status]), h('p', { className: 'soft' }, `${clock(r.ended - r.started)}${n ? `, ${n} ${n === 1 ? 'file' : 'files'}` : ''}${r.status === 'ready' ? '. Your folder has not changed yet.' : ''}`)), h('div', { className: 'id' }, h('div', { className: 'cluster' }, [...new Set(r.nodes.filter(x => x.status === 'done').map(x => x.ai))].map(id => tile(byId(id), 40, pick(id).model))), h('button', { type: 'button', className: 'quiet', onclick: () => call('clear').catch(e => problem(e.message)) }, 'Clear'))),
     h('p', { className: 'asked', title: r.task }, r.task),
     r.error ? h('p', { className: 'bad answer' }, r.error) : null, r.answer ? h('p', { className: 'answer' }, r.answer) : null,
-    n ? h('div', { className: 'acts' }, r.status === 'ready' ? h('button', { type: 'button', className: 'main', onclick: () => go('apply') }, 'Put it in my folder') : r.status === 'applied' ? h('button', { type: 'button', className: 'quiet', onclick: () => go('undo') }, 'Undo') : null, say) : null,
+    n ? h('div', { className: 'acts' }, r.status === 'ready' ? h('button', { type: 'button', className: 'main', onclick: () => go('apply') }, 'Put it in my folder') : r.status === 'applied' ? h('button', { type: 'button', className: 'quiet', onclick: () => go('undo') }, 'Undo') : null, r.status === 'applied' ? h('button', { type: 'button', className: 'quiet', onclick: () => go('reveal') }, 'Show in folder') : null, say) : null,
+    n ? h('div', { id: 'view' }) : null,
     ['failed', 'stopped'].includes(r.status) ? h('div', { className: 'acts' }, fixes(r)) : null,
     r.files.map((f, i) => h('details', {}, h('summary', {}, f.path, h('span', { className: 'a' }, `+${f.added}`), f.removed ? h('span', { className: 'r' }, `-${f.removed}`) : null), h('pre', {}, (chunks[i] || 'Too long to show here').split('\n').filter(l => !/^(diff|index|---|\+\+\+|new file|deleted file)/.test(l)).slice(0, 1500).map(l => h('i', { className: l[0] === '+' ? 'a' : l[0] === '-' ? 'r' : '' }, l || ' '))))),
     ['ready', 'answered', 'applied'].includes(r.status) ? h('form', { className: 'follow', onsubmit: e => { e.preventDefault(); begin({ task: more.value, follow: r.id }); } }, more, send) : null));
+  if (n) drawView(r);
+}
+// What was built, live and usable. Pages the AIs make run at an address of their own, away from this page.
+async function drawView(r) {
+  let v; try { v = await call('view', { id: r.id }); } catch { return; } const at = $('view'); if (!at || S.run?.id !== r.id) return;
+  if (!v.page) return at.replaceChildren(...(v.pictures.length ? [h('div', { className: 'pics' }, v.pictures.map(p => h('a', { href: p.url, target: '_blank', rel: 'noopener', title: p.name }, h('img', { src: p.url, alt: p.name, loading: 'lazy' }))))] : []));
+  const frame = h('iframe', { src: v.page, title: `Preview of ${v.name}`, sandbox: 'allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads' }), wrap = h('div', { className: 'screen' }, frame);
+  const size = h('button', { type: 'button', className: 'quiet', 'aria-pressed': 'false', onclick: () => { const on = wrap.classList.toggle('phone'); size.textContent = on ? 'Wide' : 'Phone'; size.setAttribute('aria-pressed', on); } }, 'Phone');
+  at.replaceChildren(h('div', { className: 'viewbar' }, h('h3', {}, 'What it built'), size, h('a', { className: 'quiet btn', href: v.page, target: '_blank', rel: 'noopener' }, 'Open full page')), wrap);
 }
 // The one button that is most likely to help, first.
 function fixes(r) {
@@ -178,6 +188,7 @@ function drawOptions() {
     h('label', { className: 'row pickrow' }, h('div', {}, h('h3', {}, 'Token saver'), h('p', {}, 'Set up in every AI automatically. Each one starts with only the tools it needs and rules for short, careful work. Off uses your own plugins and settings, and many more tokens.')), h('span', { className: 'sw', style: 'margin:0' }, h('input', { type: 'checkbox', id: 'saver', checked: P.saver, onchange: e => { P.saver = e.target.checked; keep(); draw(); } }), h('i'))),
     'Notification' in window ? h('label', { className: 'row pickrow' }, h('div', {}, h('h3', {}, "Tell me when it's done"), h('p', {}, 'Shows a notification if you are looking at something else.')), h('span', { className: 'sw', style: 'margin:0' }, h('input', { type: 'checkbox', id: 'tell', checked: P.tell && Notification.permission === 'granted', onchange: async e => { const t = e.target; if (t.checked && await Notification.requestPermission() !== 'granted') { t.checked = false; t.closest('label').querySelector('p').textContent = "Your browser is blocking notifications for this page. Allow them in the page's settings."; } P.tell = t.checked; keep(); } }), h('i'))) : null,
     P.mode !== 'solo' ? field('max', 'Most helpers it may use', h('input', { type: 'number', min: 1, max: 16, value: P.helpers, onchange: e => { P.helpers = +e.target.value || 3; keep(); } }), 'More helpers use more of your plans.') : null,
+    P.mode !== 'solo' ? h('label', { className: 'row pickrow' }, h('div', {}, h('h3', {}, 'Double-check the result'), h('p', {}, 'When several work on it, one looks over everything at the end. Slower, and uses more tokens.')), h('span', { className: 'sw', style: 'margin:0' }, h('input', { type: 'checkbox', id: 'verify', checked: P.verify, onchange: e => { P.verify = e.target.checked; keep(); } }), h('i'))) : null,
     field('access', 'What they may do', choose([['edit', 'Edit files'], ['run', 'Edit files and run commands']], P.access, v => { P.access = v; warn.hidden = v !== 'run'; })), warn);
 }
 function drawConnect() {
@@ -222,7 +233,7 @@ $('modes').onchange = e => { P.mode = e.target.value; keep(); ink(); draw(); };
 $('task').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!busy()) $('ask').requestSubmit(); } };
 async function begin(what, over = {}) {
   problem(''); if (looking()) return problem('Huddle is still looking for your AIs. Try again in a moment.'); if (S.ais.length && !on().length) return drawConnect(); const ais = {}; for (const a of on()) { const p = pick(a.id); ais[a.id] = { on: p.on !== false, model: p.model, count: p.count }; }
-  return call('start', { ...what, options: { mode: P.mode, solo: P.solo, lead: P.lead, maxHelpers: P.helpers, saver: P.saver, access: P.access, ais, ...over } }).catch(x => problem(x.message));
+  return call('start', { ...what, options: { mode: P.mode, solo: P.solo, lead: P.lead, maxHelpers: P.helpers, saver: P.saver, verify: P.verify, access: P.access, ais, ...over } }).catch(x => problem(x.message));
 }
 $('ask').onsubmit = e => {
   e.preventDefault(); problem('');

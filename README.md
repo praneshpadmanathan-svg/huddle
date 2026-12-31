@@ -42,7 +42,7 @@ huddle add Aider "aider --yes --message-file {prompt_file}"
 
 To see it work first, add `demo` to the end of the command. The demo uses pretend AIs and needs no login.
 
-When a task is finished, type into **Ask for a change** to keep building on it. You don't have to put it in your folder first. The clock button opens your past tasks, where you can still use or undo a result.
+When it builds a page, you can use it right there under **What it built**, or open it full size. Pictures show up there too. When a task is finished, type into **Ask for a change** to keep building on it. You don't have to put it in your folder first. The clock button opens your past tasks, where you can still use or undo a result.
 
 Leaving is fine. Your task, models and last result are still there when you come back, even after closing Huddle. While its window is open, work keeps going with the page closed.
 
@@ -50,13 +50,15 @@ Leaving is fine. Your task, models and last result are still there when you come
 
 Every step an AI takes sends its whole setup again: tools, plugins, skills and instructions. That is where most tokens go, so Huddle starts each AI with only what the job needs, and with short rules for careful work. This token saver is built in and set up for every AI automatically. It never changes the AI's own settings.
 
-In Auto, a task that one AI can do is one ordinary session with that AI. Nothing plans or checks on top of it. My team and split tasks add a planning or checking step.
+In Auto, a task that one AI can do is one ordinary session with that AI. Nothing plans or checks on top of it. My team adds one planning step. A last check of everything is off unless you turn on **Double-check the result** in Options.
+
+ChatGPT's app takes several seconds to open, so Huddle opens it once and keeps it ready. That uses no tokens.
 
 Turn the token saver off in Options, or with `--no-saver`, to use your own plugins and settings instead.
 
 ## How many AIs work on it
 
-- **Auto:** one AI starts on the task. If it is really several big jobs, it hands out parts instead, and the result is checked at the end. You set the most helpers it may use.
+- **Auto:** one AI starts on the task. If it is really several big jobs, it hands out parts instead. You set the most helpers it may use.
 - **Just one:** the AI you pick does the whole thing.
 - **My team:** you choose the AIs, the model for each, and how many of each. Everyone gets a part.
 
@@ -100,7 +102,7 @@ huddle --help
 1. In Auto, one AI does the task, or replies with a split if it is too big for one. In My team, an AI splits it between the ones you chose.
 2. Each helper gets its own copy and starts. A shared board passes notes between them while they work.
 3. As each one finishes, its work is combined with the rest. If two changed the same lines, an AI sorts it out.
-4. When several worked on it, one checks the result and adds a helper if something is missing.
+4. If you turned on Double-check the result, one of them looks over everything at the end and adds a helper if something is missing.
 
 The code has no dependencies. Each AI is one entry in `src/providers.js`, and what they are told is in `src/prompts.js`. Run the tests with `npm test`.
 

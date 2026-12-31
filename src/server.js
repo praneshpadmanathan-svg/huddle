@@ -1,4 +1,5 @@
 // The local dashboard. It listens on this computer only and every request needs a one-time key.
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -7,7 +8,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Config } from './config.js';
 import { describe, log } from './log.js';
-import { AI_IDS, PROVIDERS, checkOne, readLimits } from './providers.js';
+import { Preview, firstPage, pictures } from './preview.js';
+import { AI_IDS, PROVIDERS, checkOne, coolDown, readLimits, warmUp } from './providers.js';
 import { Run, readOptions } from './engine.js';
 import { install, login } from './setup.js';
 import { Usage } from './usage.js';
@@ -38,7 +40,10 @@ export async function serve({ home, folder, port = 4180, demo = false, version =
   const limits = id => readLimits(id).then(l => { l.forEach(x => usage.setLimit(id, x)); push(); }).catch(() => {});
   // One AI app that can't be checked must not hide the others.
   const looked = id => checkOne(id).catch(e => { log(`checking ${id} failed: ${describe(e)}`); const p = PROVIDERS[id]; return { id, name: p.name, app: p.app, installed: false, signedIn: false, models: p.models, efforts: p.efforts, about: p.about, setsUp: !!(p.pkg || p.script) }; });
-  const check = async () => { ais = (await Promise.all(AI_IDS.map(looked))).map(a => config.mark(a)); push(); ais.filter(a => a.connected).forEach(a => limits(a.id)); return ais; };
+  const check = async () => { ais = (await Promise.all(AI_IDS.map(looked))).map(a => config.mark(a)); push(); ready(); ais.filter(a => a.connected).forEach(a => limits(a.id)); return ais; };
+  const preview = await new Preview().listen();
+  // Opening ChatGPT's app takes seconds, so it's opened before the first task.
+  const ready = () => { if (ais.some(a => a.id === 'codex' && a.connected)) Promise.resolve(warmUp()).catch(() => {}); };
   run?.on('change', () => push());
   const active = () => run && !run.state.ended;
 
@@ -48,6 +53,18 @@ export async function serve({ home, folder, port = 4180, demo = false, version =
     'POST /api/quit': async () => { if (!quit) throw new Error('This Huddle can\'t be closed from here.'); if (active()) throw new Error('Wait for the task to finish first.'); setTimeout(quit, 100); return {}; },
     'POST /api/clear': async () => { if (active()) throw new Error('Stop the task first.'); if (run) { run.cleared = true; run.keep(); } run = null; push(); return {}; },
     'POST /api/update': async () => { if (!restart) throw new Error('Huddle is up to date.'); if (active()) throw new Error('Wait for the task to finish first.'); setTimeout(restart, 200); return {}; },
+    // What was built: the page to show, or pictures. The files come from Huddle's copy, so it works before anything is in the folder.
+    'POST /api/view': async b => {
+      if (!run || run.id !== b.id) throw new Error('Open that task again first.');
+      const root = run.ws.main, files = run.state.files.map(f => f.path); if (!fs.existsSync(root)) return { page: '', pictures: [] };
+      const page = firstPage(root, files), url = preview.open(run.id, root), to = f => url + f.split('/').map(encodeURIComponent).join('/');
+      return { name: page, page: page && to(page), pictures: page ? [] : pictures(root, files).map(f => ({ name: f, url: to(f) })) };
+    },
+    'POST /api/reveal': async () => {
+      if (!run || !fs.existsSync(run.folder)) throw new Error('That folder is gone.');
+      const [bin, args] = process.platform === 'win32' ? ['explorer.exe', [run.folder]] : [process.platform === 'darwin' ? 'open' : 'xdg-open', [run.folder]];
+      spawn(bin, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); return {};
+    },
     'POST /api/history': async () => Run.history(home),
     'POST /api/open': async b => {
       if (active()) throw new Error('Wait for the task to finish, or stop it first.');
@@ -66,7 +83,7 @@ export async function serve({ home, folder, port = 4180, demo = false, version =
       const mine = run; mine.go().then(() => { new Set(mine.nodes.map(n => n.ai)).forEach(limits); Run.tidy(home, mine.id); }).catch(e => { log(`after a task: ${describe(e)}`); push(); }); push();
       return { id: run.id };
     },
-    'POST /api/connect': async b => { config.connect(b.id, b.on); ais = ais.map(a => config.mark(a)); if (b.on) limits(b.id); push(); return {}; },
+    'POST /api/connect': async b => { config.connect(b.id, b.on); ais = ais.map(a => config.mark(a)); if (b.on) { ready(); limits(b.id); } push(); return {}; },
     'POST /api/add': async b => { if (demo) throw new Error('This is the demo. Start Huddle normally to add your own.'); config.add(b); await check(); return {}; },
     'POST /api/remove': async b => { if (active()) throw new Error('Wait for the task to finish first.'); config.remove(b.id); ais = ais.filter(a => a.id !== b.id); push(); return {}; },
     // Install, then sign in, then watch until the sign-in is finished.
@@ -101,7 +118,7 @@ export async function serve({ home, folder, port = 4180, demo = false, version =
 
   const server = http.createServer(async (req, res) => {
     const port = server.address()?.port, host = `127.0.0.1:${port}`, url = { pathname: req.url.split('?')[0] };
-    const send = (code, body, type = 'application/json') => { res.writeHead(code, { 'content-type': type.startsWith('font') ? type : `${type}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'" }); res.end(body); };
+    const send = (code, body, type = 'application/json') => { res.writeHead(code, { 'content-type': type.startsWith('font') ? type : `${type}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'content-security-policy': `default-src 'self'; style-src 'self' 'unsafe-inline'; frame-src ${preview.at}; img-src 'self' ${preview.at}; frame-ancestors 'none'` }); res.end(body); };
     // Typed as localhost? The page and its key live at 127.0.0.1.
     if (req.method === 'GET' && url.pathname === '/' && req.headers.host === `localhost:${port}`) { res.writeHead(302, { location: `http://${host}/`, 'cache-control': 'no-store' }); return res.end(); }
     // A web page you visit must not be able to reach this server, whatever name it uses for it.
@@ -128,5 +145,5 @@ export async function serve({ home, folder, port = 4180, demo = false, version =
   await listen(port).catch(e => { if (!['EADDRINUSE', 'EACCES'].includes(e.code)) throw e; log(`port ${port} can't be used (${e.code}), using another one`); return listen(0); });
   server.on('error', e => log(`server: ${describe(e)}`));
   check().catch(e => log(`checking the AIs failed: ${describe(e)}`));
-  return { url: `http://127.0.0.1:${server.address().port}/#${key}`, key, server, check, updated: fn => { restart = fn; push(); }, stop: done => { run?.stop(); server.close(done); server.closeAllConnections(); } };
+  return { url: `http://127.0.0.1:${server.address().port}/#${key}`, key, server, check, updated: fn => { restart = fn; push(); }, stop: done => { run?.stop(); preview.stop(); coolDown(); server.close(done); server.closeAllConnections(); } };
 }

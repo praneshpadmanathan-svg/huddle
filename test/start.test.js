@@ -64,7 +64,7 @@ test('start: another app on the port, even one that answers everything, does not
 
 test('start: a port Windows keeps for itself (EACCES) is skipped', async () => {
   const { serve } = await import('../src/server.js'), real = net.Server.prototype.listen, home = temp(); let first = true, s;
-  net.Server.prototype.listen = function (...a) { if (first) { first = false; process.nextTick(() => this.emit('error', Object.assign(new Error('no'), { code: 'EACCES' }))); return this; } return real.apply(this, a); };
+  net.Server.prototype.listen = function (...a) { if (first && a[0] !== 0) { first = false; process.nextTick(() => this.emit('error', Object.assign(new Error('no'), { code: 'EACCES' }))); return this; } return real.apply(this, a); };
   try { s = await serve({ home, folder: home }); assert.match(s.url, /:\d+\//); } finally { net.Server.prototype.listen = real; s?.stop(); }
 });
 

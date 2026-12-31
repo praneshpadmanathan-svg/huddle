@@ -3,6 +3,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import * as open from './codex-server.js';
+import { log } from './log.js';
 import { rulesFor } from './saver.js';
 import { which, start, killTree, quick, ended } from './spawn.js';
 
@@ -36,9 +38,15 @@ export function codexSandbox(win = process.platform === 'win32') {
   return ['-c', 'windows.sandbox=unelevated'];
 }
 
+// The same for a kept-open app and an ordinary run.
+const CODEX_LEAN = () => ['-c', 'agents.enabled=false', '-c', 'web_search=disabled', ...EXTRAS.flatMap(f => ['--disable', f]), '-c', 'skills.bundled.enabled=false', '-c', 'include_permissions_instructions=false', ...open.noServers(path.join(CODEX_HOME(), 'config.toml'))];
+// Opens ChatGPT's app ahead of time, so the first task doesn't wait for it. Costs no tokens.
+export const warmUp = () => { const bin = findBin('codex'); return bin && !process.env.HUDDLE_FAKE ? open.warm(bin, [...codexSandbox(), ...CODEX_LEAN()], planEnv()) : null; };
+export const coolDown = () => open.cool();
+
 export const PROVIDERS = {
   claude: {
-    name: 'Claude', app: 'Claude Code', bin: 'claude', pkg: '@anthropic-ai/claude-code', update: 'claude update', login: ['auth', 'login'], planNote: 'Uses your Claude plan. Needs a paid one',
+    name: 'Claude', app: 'Claude Code', bin: 'claude', final: true, pkg: '@anthropic-ai/claude-code', update: 'claude update', login: ['auth', 'login'], planNote: 'Uses your Claude plan. Needs a paid one',
     efforts: ['low', 'medium', 'high', 'max'],
     models: [['haiku', 'fastest and lightest'], ['sonnet', 'everyday work'], ['opus', 'hard problems'], ['fable', 'hardest problems, uses the most']],
     args({ model, effort, access, rules }) {
@@ -73,12 +81,12 @@ export const PROVIDERS = {
   },
 
   codex: {
-    name: 'ChatGPT', app: 'Codex', bin: 'codex', pkg: '@openai/codex', update: 'codex update', login: ['login'], planNote: 'Uses your ChatGPT plan, free or paid',
+    name: 'ChatGPT', app: 'Codex', bin: 'codex', final: true, pkg: '@openai/codex', update: 'codex update', login: ['login'], planNote: 'Uses your ChatGPT plan, free or paid',
     efforts: ['low', 'medium', 'high', 'xhigh'],
     models: [],
     args({ model, effort, access, rules }) {
       const a = ['exec', '--json', '--skip-git-repo-check', '--sandbox', access === 'read' || access === 'none' ? 'read-only' : 'workspace-write', ...codexSandbox()];
-      if (rules) a.push('-c', 'agents.enabled=false', '-c', 'web_search=disabled', ...EXTRAS.flatMap(f => ['--disable', f]), ...(access === 'none' ? ['--disable', 'shell_tool'] : []), '-c', `model_instructions_file=${rules.replaceAll('\\', '/')}`, '-c', 'skills.bundled.enabled=false', '-c', 'include_permissions_instructions=false');
+      if (rules) a.push(...CODEX_LEAN(), ...(access === 'none' ? ['--disable', 'shell_tool'] : []), '-c', `model_instructions_file=${rules.replaceAll('\\', '/')}`);
       if (model) a.push('--model', model);
       if (effort) a.push('-c', `model_reasoning_effort=${effort}`); // --effort is newer than many installed copies
       return [...a, '-'];
@@ -101,7 +109,9 @@ export const PROVIDERS = {
       try { return JSON.parse(r.out).models.filter(m => m.visibility === 'list').map(m => [m.slug, m.description || '']); } catch { return []; }
     },
     // Codex answers this over its local app server.
-    limits(bin) {
+    async limits(bin) {
+      const read = r => [r?.primary, r?.secondary].filter(Boolean).map(w => ({ label: w.windowDurationMins >= 10080 ? 'Weekly limit' : w.windowDurationMins ? `${Math.round(w.windowDurationMins / 60)}-hour limit` : 'Plan limit', percent: w.usedPercent, resetsAt: w.resetsAt || null }));
+      if (open.isWarm()) try { return read((await (await warmUp()).ask('account/rateLimits/read', undefined, 12000)).rateLimits); } catch { /* ask the ordinary way */ }
       return new Promise(resolve => {
         let child, buf = '';
         try { child = start(bin, ['app-server'], { env: planEnv() }); } catch { return resolve([]); }
@@ -131,7 +141,7 @@ export const PROVIDERS = {
 
   // Google moved its plans from Gemini CLI to Antigravity CLI (agy) in June 2026.
   gemini: {
-    name: 'Gemini', app: 'Antigravity CLI', bin: 'agy', script: { win: 'irm https://antigravity.google/cli/install.ps1 | iex', unix: 'curl -fsSL https://antigravity.google/cli/install.sh | bash' }, login: ['login'],
+    name: 'Gemini', app: 'Antigravity CLI', bin: 'agy', final: true, script: { win: 'irm https://antigravity.google/cli/install.ps1 | iex', unix: 'curl -fsSL https://antigravity.google/cli/install.sh | bash' }, login: ['login'],
     planNote: 'Uses your Google account, free or paid',
     efforts: ['low', 'medium', 'high'],
     models: [],
@@ -161,7 +171,7 @@ export const PROVIDERS = {
   },
 
   grok: {
-    name: 'Grok', app: 'Grok Build', bin: 'grok', pkg: '@xai-official/grok', update: 'grok update', login: ['login', '--oauth'], planNote: 'Uses your Grok or X plan. Free has a small limit',
+    name: 'Grok', app: 'Grok Build', bin: 'grok', final: true, pkg: '@xai-official/grok', update: 'grok update', login: ['login', '--oauth'], planNote: 'Uses your Grok or X plan. Free has a small limit',
     efforts: ['low', 'medium', 'high'],
     models: [['grok-4.6', 'main model'], ['grok-4.5', 'previous model']],
     promptFile: '_huddle/prompt.md',
@@ -268,15 +278,31 @@ export const isModel = m => /\bmodel\b/i.test(m || '') && /not (be )?(found|exis
 const isOld = m => /unexpected argument|unknown (option|argument|flag)|unrecognized (option|argument|flag)|flag provided but not defined/i.test(m || '');
 export const isLogin = m => /not (signed|logged) in|isn't signed in|authenticat|log ?in\b|api key|auth method|unauthorized|\b401\b/i.test(m || '');
 
+// ChatGPT through its kept-open app. Gives null when that isn't possible, before anything has been done.
+async function askOpenApp({ model, effort, access, prompt, cwd, onSay = () => {}, signal, timeoutMs = 45 * 60e3 }) {
+  const show = { commandExecution: i => `Running ${short(i.command, 80)}`, fileChange: i => `Editing ${(i.changes || []).map(c => base(c.path)).join(', ')}`, agentMessage: i => i.text }, begin = Date.now();
+  try {
+    const me = await warmUp(); if (!me) return null;
+    const r = await open.turn(me, { model, effort, access, rules: rulesFor(access), prompt, cwd, signal, timeoutMs, onItem: (i, started) => { if (show[i.type] && started === (i.type !== 'agentMessage')) onSay(short(show[i.type](i))); } });
+    if (isLogin(r.error)) open.cool(); // A new sign-in needs a fresh start
+    log(`ChatGPT answered in ${Date.now() - begin} ms${r.error ? ', with an error' : ''}`); const u = r.usage;
+    return { ok: !r.error, text: (r.text || '').trim(), error: r.error && short(r.error, 400), stopped: r.error === 'Stopped', usage: u ? [row(r.model || model || 'default', u.inputTokens, u.cachedInputTokens, u.outputTokens)] : [] };
+  } catch (e) { log(`ChatGPT's kept-open app failed, running it the ordinary way: ${e.message}`); open.cool(); return null; }
+}
+
 // Runs one AI once. Resolves to { ok, text, error, usage } and never throws.
-export function runAI({ ai, model, effort, access, saver = true, prompt, cwd, onSay = () => {}, onLimit = () => {}, signal, timeoutMs = 45 * 60e3 }) {
+export async function runAI(o) {
+  if (o.signal?.aborted) return { ok: false, stopped: true, error: 'Stopped', usage: [] };
+  return (o.ai === 'codex' && o.saver !== false && !process.env.HUDDLE_FAKE && !process.env.HUDDLE_NO_WARM && findBin('codex') && await askOpenApp(o)) || runOnce(o);
+}
+function runOnce({ ai, model, effort, access, saver = true, prompt, cwd, onSay = () => {}, onLimit = () => {}, signal, timeoutMs = 45 * 60e3 }) {
   return new Promise(resolve => {
     const p = PROVIDERS[ai], bin = findBin(ai);
     if (!bin) return resolve({ ok: false, error: `${p.app} is not installed`, usage: [] });
     if (signal?.aborted) return resolve({ ok: false, stopped: true, error: 'Stopped', usage: [] });
     const s = { model, text: '', usage: [], say: t => onSay(short(t)), limit: l => onLimit(l) };
-    let child, buf = '', errText = '', timedOut = false, finished = false;
-    const finish = r => { if (finished) return; finished = true; clearTimeout(timer); signal?.removeEventListener('abort', stop); resolve(r); };
+    let child, buf = '', errText = '', timedOut = false, finished = false; const begin = Date.now(); let heard = 0;
+    const finish = r => { if (finished) return; finished = true; log(`${p.custom ? 'an added AI' : p.name} answered in ${Date.now() - begin} ms, first words after ${heard} ms${r.ok ? '' : ', with an error'}`); clearTimeout(timer); signal?.removeEventListener('abort', stop); resolve(r); };
     const stop = () => killTree(child);
     const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
     let rules;
@@ -289,7 +315,9 @@ export function runAI({ ai, model, effort, access, saver = true, prompt, cwd, on
       child = start(bin, p.args({ model, effort, access, rules }), { cwd, input: p.promptFile ? '' : p.input ? p.input(prompt) : prompt, env: { ...(p.custom || p.keys ? process.env : planEnv()), ...p.env?.(access, rules), ...(process.env.HUDDLE_FAKE && { HUDDLE_FAKE_AI: ai }) } });
     } catch (e) { return finish({ ok: false, error: e.message, usage: [] }); }
     signal?.addEventListener('abort', stop);
-    const line = l => { if (p.plain) { l = l.replace(/\x1b\[[0-9;]*[A-Za-z]/g, ''); s.text = (s.text + l + '\n').slice(-60000); if (l.trim()) s.say(l); s.done = true; return; } l = l.trim(); if (l[0] !== '{') { if (l) errText = (errText + '\n' + l).slice(-2000); return; } let e; try { e = JSON.parse(l); } catch { return; } try { p.parse(e, s); } catch { /* an event shape we don't know */ } };
+    const line = l => { if (p.plain) { l = l.replace(/\x1b\[[0-9;]*[A-Za-z]/g, ''); s.text = (s.text + l + '\n').slice(-60000); if (l.trim()) s.say(l); s.done = true; return; } l = l.trim(); if (l[0] !== '{') { if (l) errText = (errText + '\n' + l).slice(-2000); return; } let e; try { e = JSON.parse(l); } catch { return; } heard ||= Date.now() - begin; try { p.parse(e, s); } catch { /* an event shape we don't know */ }
+      // It has given its final answer. Some apps then take many seconds to close, and there is nothing left to wait for.
+      if (s.done && p.final && !finished) { const t = setTimeout(() => { if (finished) return; finish({ ok: !s.error, text: (s.text || '').trim(), error: s.error && short(s.error, 400), usage: s.usage, stopped: false }); killTree(child); }, 400); t.unref(); } };
     child.stdout.setEncoding('utf8').on('data', d => {
       const parts = d.split('\n'); parts[0] = buf + parts[0]; buf = parts.pop(); parts.forEach(line);
       if (buf.length > 5e7) buf = ''; // no real line is this long
