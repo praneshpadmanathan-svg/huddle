@@ -69,7 +69,7 @@ nav .btn{min-height:44px;font-size:16px}
     <div>
       <h1 aria-label="One task. All your AIs."><span class="w"><span style="--i:0">One</span></span> <span class="w"><span style="--i:1">task.</span></span><br><span class="w"><span style="--i:2">All</span></span> <span class="w"><span style="--i:3">your</span></span> <span class="w"><span style="--i:4">AIs.</span></span></h1>
       <p class="lead">They split it up, work at the same time and hand you one finished result.</p>
-      <div class="acts"><a class="btn main" href="#get">Get Huddle <svg class="i" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a><span class="soft">Free and open source</span></div>
+      <div class="acts"><a class="btn main" id="use" href="https://github.com/praneshpadmanathan-svg/huddle">Get Huddle <svg class="i" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a><span class="soft">Free and open source</span></div>
     </div>
     <div id="stage">
       <svg class="lines" aria-hidden="true"></svg>
@@ -121,7 +121,7 @@ nav .btn{min-height:44px;font-size:16px}
 </style>
 <section class="white sec" id="safe">
   <div class="wrap grid">
-    <div class="txt"><h2>Your folder changes when you say so.</h2><p>The AIs work on copies. You look at the result, then press one button. If you don't like it, undo it.</p><p>It runs on your computer with the logins you already have. Your task and files go only to the AIs you connect.</p></div>
+    <div class="txt"><h2>You get the last word.</h2><p>The AIs work on copies. You look at the result, then press one button. If you don't like it, undo it.</p><p>Your task and files go only to the AIs you connect.</p></div>
     <div class="box" id="folder"><div class="head"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2.4h7.4a2 2 0 0 1 2 2v6.6a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg><h3>my-project</h3></div><ul></ul><button class="main" id="put">Put it in my folder</button></div>
   </div>
 </section>
@@ -135,7 +135,7 @@ footer{border-top:1px solid var(--line);padding-block:30px;color:var(--soft);fon
 </style>
 <section class="sec" id="get">
   <div class="wrap">
-    <h2>One line to start.</h2>
+    <h2>Or run it on your computer.</h2><p class="soft" style="font-size:18px;margin-top:18px;max-width:60ch">This version uses the monthly plans you already pay for, and works right in your project folder.</p>
     <div class="box cmd"><code id="cmd">npx github:praneshpadmanathan-svg/huddle</code><button class="main" id="copy" aria-live="polite">Copy</button></div>
     <div class="facts"><div><h3>What you need</h3><p>Node.js 20 or newer, Git, and at least one AI app that you're signed in to.</p></div><div><h3>Just looking?</h3><p>Add <b>demo</b> to the end. It uses pretend AIs, so it's free.</p></div><div><h3>Early version</h3><p>It works in the demo, but it's new and hasn't been proven with every AI. Start small.</p></div></div>
     <div class="connect"></div><p class="soft" style="margin-top:20px;max-width:62ch">Claude, ChatGPT, Gemini and Grok connect directly. OpenCode brings in the others, including models on your own computer. You can add any AI that runs in a terminal.</p>
@@ -145,7 +145,8 @@ footer{border-top:1px solid var(--line);padding-block:30px;color:var(--soft);fon
 
 <script>
 {
-const $ = s => document.querySelector(s), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const $ = s => document.querySelector(s); if ('web' in document.documentElement.dataset) { $('#use').href = '/'; $('#use').firstChild.data = 'Open Huddle '; $('#top').href = '/'; } else $('#use').href = '#get';
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const AI = { claude: ['Claude', '#d97757'], codex: ['ChatGPT', 'light-dark(#151514,#92928b)'], gemini: ['Gemini', '#3b83f6'], grok: ['Grok', 'light-dark(#151514,#92928b)'], opencode: ['OpenCode', '#7d7d77'], deepseek: ['DeepSeek', '#4d6bfe'], kimi: ['Kimi', '#1783ff'], qwen: ['Qwen', '#6156ec'], mistral: ['Mistral', '#fa500f'], ollama: ['Ollama', '#7d7d77'], copilot: ['Copilot', '#1f8fd6'] };
 const img = id => `<img src="logos/${id}.svg" alt="">`, tile = id => `<span class="tile" title="${AI[id][0]}">${img(id)}</span>`;
 

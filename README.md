@@ -8,7 +8,17 @@ Give one task to all your AIs. They split it up, work at the same time, tell eac
 
 Connect as many AIs as you like. Huddle runs on your computer and uses the apps and logins you already have, so there are no extra API keys to set up.
 
-## Try it
+## Use it in your browser
+
+Open the website and press **Connect an AI**. You can sign in once with [OpenRouter](https://openrouter.ai), which covers Claude, ChatGPT, Gemini, Grok, DeepSeek and more, or add your own key for each. When it finishes, open the result on the page or download it.
+
+The browser version uses pay-as-you-go credit, or OpenRouter's free models. It can't use your monthly ChatGPT or Claude plan. The computer version below can. It also can't run commands or test the code it writes.
+
+Keys are saved only in your browser. Claude, Gemini and OpenRouter are called straight from the page. ChatGPT and Grok keys pass through `api/relay.js` on the site's server, which doesn't store or log them.
+
+To host your own copy, import this repo in Vercel. There is nothing to set up.
+
+## Use it on your computer
 
 You need [Node.js](https://nodejs.org) 20 or newer and [Git](https://git-scm.com).
 
@@ -90,6 +100,6 @@ huddle --help
 
 The code has no dependencies. Each AI is one entry in `src/providers.js`, and what they are told is in `src/prompts.js`. Run the tests with `npm test`.
 
-The website is in `site/`. It's plain HTML, so any static host can serve it.
+The browser version is in `web/` and `api/`, and shares its interface with the computer version in `public/`. `node web/build.js` puts it together in `dist/`. The about page is in `site/`.
 
 The interface uses ideas from [Promptium](https://github.com/praneshpadmanathan-svg/promptium-claude-skill). The font is Onest (SIL Open Font License). Logo files come from [Lobe Icons](https://github.com/lobehub/lobe-icons). The logos are trademarks of their owners. Huddle is not made by or linked to any of the AI companies. MIT license.
