@@ -16,6 +16,7 @@ jobs:
       - run: npm test
 
   # Installs the real AI apps the way the Set up button does, and checks they still accept Huddle's options.
+  # Then runs whole tasks with them against a pretend API, and counts what they send.
   apps:
     strategy:
       fail-fast: false
@@ -28,6 +29,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: node test/real-apps.mjs
+      - run: node test/real-run.mjs
 
   # Does what a person on Windows does: opens the downloaded file, closes Huddle, and opens it again without downloading.
   windows-start:
