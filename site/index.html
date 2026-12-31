@@ -46,13 +46,10 @@ nav .btn{min-height:44px;font-size:16px}
 #hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,470px);gap:40px 70px;align-items:center;padding-block:30px 90px;min-height:min(720px,calc(100vh - 88px))}
 #hero .lead{font-size:20px;line-height:1.45;max-width:34ch;margin:26px 0 34px;color:var(--soft)}.row{display:flex;gap:13px;flex-wrap:wrap}.row .tile{--s:58px;transition:transform .4s var(--spring)}.row .tile:hover{transform:translateY(-5px) rotate(-5deg)}
 #go{padding:12px;box-shadow:var(--lift)}
-.step{border-radius:16px;padding:16px 18px;display:grid;grid-template-columns:34px minmax(0,1fr);gap:4px 14px;transition:background .35s var(--out)}
-.step>b{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-weight:600;font-size:16px;background:var(--bg);color:var(--soft);transition:background .3s,color .3s}.step h2{font-size:20px;letter-spacing:-.025em;line-height:34px;color:var(--soft)}
-.step .in{grid-column:2;display:grid;grid-template-rows:0fr;transition:grid-template-rows .45s var(--out);visibility:hidden}.step .in>div{overflow:hidden;padding:0 5px;margin:0 -5px}.step .in p{color:var(--soft);font-size:16px;margin:2px 0 14px}
-.step.now{background:var(--bg)}.step.now>b{background:var(--ink);color:var(--box)}.step.now h2,.step.done h2{color:var(--ink)}.step.now .in{grid-template-rows:1fr;visibility:visible}.step.done>b{background:light-dark(#dff0e4,#1d3a28);color:light-dark(#176b3a,#86d9a5)}
-.step .acts{padding-bottom:9px}.acts{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.tlink{background:none;min-height:44px;padding:0 4px;font-size:15px;text-decoration:underline;text-decoration-color:var(--soft);text-underline-offset:4px;color:var(--soft)}.tlink:hover{color:var(--ink)}
+.view{padding:20px 18px 12px}.view h2{font-size:28px;letter-spacing:-.03em;margin-bottom:8px}.view p{color:var(--soft);font-size:17px;margin-bottom:18px;max-width:38ch}.view .big{min-height:56px;padding:0 28px;font-size:18px}.view>.tlink{display:block;margin-top:12px}#late{margin:16px 0 0}
+.tlink{background:none;min-height:44px;padding:0;font-size:15px;text-decoration:underline;text-decoration-color:var(--soft);text-underline-offset:4px;color:var(--soft)}.tlink:hover{color:var(--ink)}
 .file{display:flex;align-items:center;gap:12px;background:var(--box);border-radius:13px;padding:11px 14px;box-shadow:var(--shadow);font-weight:550;font-size:15px;margin-bottom:14px}.file .mark{width:26px;height:26px}.cmd{display:flex;gap:10px;align-items:center;background:var(--box);border-radius:13px;padding:7px 7px 7px 14px;box-shadow:var(--shadow);margin-bottom:12px}.cmd code{flex:1;font:500 14px/1.4 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}.cmd button{min-height:42px;padding:0 15px}
-#back{padding:20px 18px 14px;display:grid;gap:12px;justify-items:start}#back h2{font-size:26px}#back p{color:var(--soft)}#back .main{min-height:54px;padding:0 28px;font-size:18px}[hidden]{display:none!important}
+[hidden]{display:none!important}
 #stage{position:relative;aspect-ratio:1/.8;width:100%;max-width:720px;margin:auto;touch-action:manipulation}
 #stage svg.lines{position:absolute;inset:0;width:100%;height:100%;overflow:visible}.lines path{fill:none;stroke:var(--c);stroke-width:2.5;stroke-linecap:round;stroke-dasharray:1;stroke-dashoffset:1;opacity:0;transition:stroke-dashoffset .7s var(--out),opacity .3s}.work .lines path.in{stroke-dashoffset:0;opacity:.85}
 #task{position:absolute;left:50%;top:50%;width:46%;min-width:210px;transform:translate(-50%,-50%);padding:20px;box-shadow:var(--lift);z-index:2;display:grid;gap:14px}
@@ -66,7 +63,7 @@ nav .btn{min-height:44px;font-size:16px}
 .who.top{margin-top:-68px}.who.top em{order:-1;margin:0 0 9px}
 #hint{position:absolute;inset:auto 0 -34px;text-align:center}
 @media(max-width:940px){#hero{grid-template-columns:minmax(0,1fr);min-height:0;padding-block:16px 70px}#hero .lead{margin:20px 0 26px}}
-@media(max-width:560px){#stage{aspect-ratio:1/1.34}.who{width:96px;margin-left:-48px}.who em{font-size:13px}#task{padding:14px;width:min(182px,52%);min-width:0}.step{padding:14px 12px;gap:4px 11px}}
+@media(max-width:560px){#stage{aspect-ratio:1/1.34}.who{width:96px;margin-left:-48px}.who em{font-size:13px}#task{padding:14px;width:min(182px,52%);min-width:0}.view{padding:16px 12px 8px}}
 </style>
 <div class="wrap">
   <nav>
@@ -80,18 +77,25 @@ nav .btn{min-height:44px;font-size:16px}
       <div class="row"></div>
     </div>
     <div id="go" class="box">
-      <div id="back" hidden><h2>Welcome back.</h2><p>Your work is where you left it.</p><div class="acts"><button class="main open">Open Huddle</button><button class="tlink" id="again">Set it up again</button></div><p class="small late" hidden></p></div>
-      <div id="steps">
-        <div class="step"><b>1</b><h2>Get Huddle</h2><div class="in"><div>
-          <div class="win"><p>One small file. It gets anything else it needs by itself.</p><div class="acts"><a class="btn main" id="get" href="/Start-Huddle.cmd" download="Start-Huddle.cmd">Download for Windows</a></div></div>
-          <div class="mac" hidden><p>Open Terminal and paste this. You need Node.js and Git.</p><div class="cmd"><code id="cmd">npx --yes github:praneshpadmanathan-svg/huddle</code><button class="main" id="copy" aria-live="polite">Copy</button></div></div>
-        </div></div></div>
-        <div class="step"><b>2</b><h2 id="two">Open the file</h2><div class="in"><div>
-          <div class="win"><p>It's in your downloads. If Windows stops it, press More info, then Run anyway.</p><div class="file"><svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="6.6" r="4.4"/><circle cx="7.1" cy="15.2" r="4.4"/><circle cx="16.9" cy="15.2" r="4.4"/></svg>Start-Huddle.cmd</div></div>
-          <div class="mac" hidden><p>Press Enter. The first time takes about a minute.</p></div>
-          <div class="acts"><button class="quiet" id="did">I did that</button><button class="tlink" id="undo">Go back</button></div>
-        </div></div></div>
-        <div class="step"><b>3</b><h2>Use it in your browser</h2><div class="in"><div><p>Huddle opens in its own tab. Press Connect an AI there and sign in to each one. Next time, just come back here.</p><div class="acts"><button class="main open">Open Huddle</button></div><p class="small late" hidden style="margin:0 0 8px"></p></div></div></div>
+      <div class="view" id="v-get">
+        <h2>Get Huddle</h2>
+        <div class="win"><p>One small file. You only do this once.</p><a class="btn main big" id="get" href="/Start-Huddle.cmd" download="Start-Huddle.cmd">Download for Windows</a></div>
+        <div class="mac" hidden><p>Paste this into Terminal. You need Node.js and Git. You only do this once.</p><div class="cmd"><code id="cmd">npx --yes github:praneshpadmanathan-svg/huddle</code><button class="main" id="copy" aria-live="polite">Copy</button></div></div>
+        <button class="tlink" data-to="open">I already have it</button>
+      </div>
+      <div class="view" id="v-file" hidden>
+        <h2 id="two">Now open the file</h2>
+        <div class="win"><p>It's in your downloads. If Windows stops it, press More info, then Run anyway.</p><div class="file"><svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="6.6" r="4.4"/><circle cx="7.1" cy="15.2" r="4.4"/><circle cx="16.9" cy="15.2" r="4.4"/></svg>Start-Huddle.cmd</div></div>
+        <div class="mac" hidden><p>Press Enter in Terminal. The first time takes about a minute.</p></div>
+        <p>Huddle opens in your browser and puts an icon on your desktop. Use the icon from then on.</p>
+        <button class="tlink" data-to="get">Go back</button>
+      </div>
+      <div class="view" id="v-open" hidden>
+        <h2>Open Huddle</h2>
+        <p>Your work is where you left it. The Huddle icon on your desktop does the same thing.</p>
+        <button class="main big" id="open">Open Huddle</button>
+        <p class="small" id="late" role="status" hidden></p>
+        <button class="tlink" data-to="get">I don't have it on this computer</button>
       </div>
     </div>
   </section>
@@ -193,23 +197,19 @@ $('#put').onclick = () => { put = !put; files(); }; files();
 
 $('.row').innerHTML = ['claude', 'codex', 'gemini', 'grok', 'opencode'].map(tile).join('');
 
-// Getting started. The page remembers how far you got.
-const win = /Windows/.test(navigator.userAgent), steps = [...document.querySelectorAll('.step')], CHECK = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
-document.querySelectorAll('.win').forEach(e => { e.hidden = !win; }); document.querySelectorAll('.mac').forEach(e => { e.hidden = win; }); if (!win) $('#two').textContent = 'Run it';
-const save = v => { try { localStorage.setItem('huddle-step', v); } catch { /* it just won't be remembered */ } };
-function show(n) {
-  steps.forEach((e, i) => { e.className = `step ${i < n ? 'done' : i === n ? 'now' : ''}`; e.firstElementChild.innerHTML = i < n ? CHECK : i + 1; e.querySelector('.in').inert = i !== n; });
-  $('#back').hidden = n < 3; $('#steps').hidden = n >= 3; save(n);
-}
-let step = 0; try { step = Math.min(3, Math.max(0, +localStorage.getItem('huddle-step') || 0)); } catch { /* start at the beginning */ } show(step === 2 ? 3 : step);
-$('#get').onclick = () => setTimeout(() => show(1), 500); $('#did').onclick = () => show(2); $('#undo').onclick = () => show(0); $('#again').onclick = () => show(0);
-$('#copy').onclick = async e => { const b = e.currentTarget; try { await navigator.clipboard.writeText($('#cmd').textContent); b.textContent = 'Copied'; setTimeout(() => show(1), 700); } catch { getSelection().selectAllChildren($('#cmd')); b.textContent = 'Selected'; } setTimeout(() => { b.textContent = 'Copy'; }, 1800); };
+// Getting started. Once someone has downloaded Huddle, this page only ever offers to open it.
+const win = /Windows/.test(navigator.userAgent), save = v => { try { localStorage.setItem('huddle-have', v); } catch { /* it just won't be remembered */ } };
+document.querySelectorAll('.win').forEach(e => { e.hidden = !win; }); document.querySelectorAll('.mac').forEach(e => { e.hidden = win; }); if (!win) $('#two').textContent = 'Now run it';
+const show = v => { for (const n of ['get', 'file', 'open']) $(`#v-${n}`).hidden = n !== v; save(v === 'get' ? '' : '1'); };
+let have = ''; try { have = localStorage.getItem('huddle-have'); } catch { /* start at the beginning */ } show(have ? 'open' : 'get');
+document.querySelectorAll('[data-to]').forEach(b => { b.onclick = () => show(b.dataset.to); });
+$('#get').onclick = () => setTimeout(() => show('file'), 500);
+$('#copy').onclick = async e => { const b = e.currentTarget; try { await navigator.clipboard.writeText($('#cmd').textContent); b.textContent = 'Copied'; setTimeout(() => show('file'), 700); } catch { getSelection().selectAllChildren($('#cmd')); b.textContent = 'Selected'; } setTimeout(() => { b.textContent = 'Copy'; }, 1800); };
 // On Windows this starts Huddle if it's closed, then Huddle opens its own page. Elsewhere it goes to that page.
-document.querySelectorAll('.open').forEach(b => { b.onclick = () => {
-  save(2); const late = b.closest('.in,#back').querySelector('.late');
+$('#open').onclick = () => {
   if (win) location.href = 'huddle://open'; else open('http://127.0.0.1:4180/', '_blank', 'noopener');
-  setTimeout(() => { late.innerHTML = win ? 'Nothing opened? Open Start-Huddle.cmd again. If its window is already open, go to <a href="http://127.0.0.1:4180/" target="_blank" rel="noopener">Huddle\'s page</a>.' : 'Page not loading? Paste the command in Terminal again.'; late.hidden = false; }, 2500);
-}; });
+  setTimeout(() => { $('#late').innerHTML = 'Nothing opened? Use the Huddle icon on your desktop. If Huddle is already running, go to <a href="http://127.0.0.1:4180/" target="_blank" rel="noopener">its page</a>.'; $('#late').hidden = false; }, 2500);
+};
 }
 </script>
 </body>

@@ -11,7 +11,7 @@ import { install, login } from './setup.js';
 import { Usage } from './usage.js';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
-const FILES = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/onest.woff2': ['onest.woff2', 'font/woff2'], '/logo.svg': ['logo.svg', 'image/svg+xml'] };
+const FILES = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/onest.woff2': ['onest.woff2', 'font/woff2'], '/huddle.ico': ['huddle.ico', 'image/x-icon'], '/logo.svg': ['logo.svg', 'image/svg+xml'] };
 for (const f of fs.readdirSync(path.join(PUBLIC, 'logos'))) FILES[`/logos/${f}`] = [`logos/${f}`, 'image/svg+xml'];
 
 // Kept in memory, so an update in the background can't mix old and new files.
@@ -26,9 +26,9 @@ export function readKey(home) {
 export async function serve({ home, folder, port = 4180, demo = false }) {
   const config = new Config(home);
   const key = readKey(home), usage = new Usage(home), listeners = new Set(), watching = {};
-  let ais = AI_IDS.map(id => ({ id, checking: true })), run = demo ? null : Run.last(home, usage), queued = false, past = Run.ids(home).length > 0; const setup = {};
+  let ais = AI_IDS.map(id => ({ id, checking: true })), run = demo ? null : Run.last(home, usage), queued = false, past = Run.ids(home).length > 0, restart = null; const boot = crypto.randomUUID(); const setup = {};
 
-  const snapshot = () => JSON.stringify({ demo, folder, past, ais: ais.map(a => ({ ...a, ...setup[a.id] })), run: run?.view() || null, usage: usage.summary(run?.id) });
+  const snapshot = () => JSON.stringify({ demo, folder, past, boot, update: !!restart, ais: ais.map(a => ({ ...a, ...setup[a.id] })), run: run?.view() || null, usage: usage.summary(run?.id) });
   const push = () => { if (queued) return; queued = true; setTimeout(() => { queued = false; const s = `data: ${snapshot()}\n\n`; for (const r of listeners) r.write(s); }, 200); };
   const limits = id => readLimits(id).then(l => { l.forEach(x => usage.setLimit(id, x)); push(); }).catch(() => {});
   const check = async () => { ais = (await Promise.all(AI_IDS.map(checkOne))).map(a => config.mark(a)); push(); ais.filter(a => a.connected).forEach(a => limits(a.id)); return ais; };
@@ -38,6 +38,7 @@ export async function serve({ home, folder, port = 4180, demo = false }) {
   const api = {
     'POST /api/ping': async () => ({ huddle: true }),
     'POST /api/clear': async () => { if (active()) throw new Error('Stop the task first.'); if (run) { run.cleared = true; run.keep(); } run = null; push(); return {}; },
+    'POST /api/update': async () => { if (!restart) throw new Error('Huddle is up to date.'); if (active()) throw new Error('Wait for the task to finish first.'); setTimeout(restart, 200); return {}; },
     'POST /api/history': async () => Run.history(home),
     'POST /api/open': async b => {
       if (active()) throw new Error('Wait for the task to finish, or stop it first.');
@@ -112,5 +113,5 @@ export async function serve({ home, folder, port = 4180, demo = false }) {
     server.listen(port, '127.0.0.1', ok);
   });
   check();
-  return { url: `http://127.0.0.1:${server.address().port}/#${key}`, key, server, check, stop: () => { run?.stop(); server.close(); server.closeAllConnections(); } };
+  return { url: `http://127.0.0.1:${server.address().port}/#${key}`, key, server, check, updated: fn => { restart = fn; push(); }, stop: done => { run?.stop(); server.close(done); server.closeAllConnections(); } };
 }

@@ -12,11 +12,12 @@
 <header>
   <h1><svg id="mark" viewBox="0 0 24 24" aria-hidden="true"><g><circle cx="12" cy="6.6" r="4.4"/><circle cx="7.1" cy="15.2" r="4.4"/><circle cx="16.9" cy="15.2" r="4.4"/></g></svg>Huddle</h1>
   <p id="demo" hidden>Demo with pretend AIs and made-up numbers</p>
+  <button type="button" class="quiet" id="update" hidden>Update</button>
   <button type="button" class="quiet icon" id="past" aria-label="Past tasks" title="Past tasks" hidden><svg class="i" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5M4.5 4.5v3.4h3.4M12 8v4.3l2.8 1.7"/></svg></button>
   <button type="button" class="quiet" id="connect"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Connect an AI</button>
 </header>
 <main>
-  <p id="offline" class="alert" hidden>Huddle was closed. Start it again in your terminal.</p>
+  <p id="offline" class="alert" hidden>Huddle is closed. Open it from its desktop icon and this page comes back.</p>
   <form id="ask" class="box">
     <label for="task" class="sr">What should they do?</label>
     <textarea id="task" rows="2" placeholder="What should they do?"></textarea>

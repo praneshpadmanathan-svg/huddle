@@ -14,7 +14,7 @@ const HELP = `Huddle: all the AIs you connect, working on one task together
   huddle check              See which AIs are connected
   huddle add NAME "command" Connect any other command-line AI
   huddle remove NAME        Take it out again
-  huddle unlink             Remove the website's Open Huddle link (Windows)
+  huddle unlink             Remove the Huddle icon, link and saved copy
   huddle usage              See tokens used today and this week
   huddle run "your task"    Run a task here in the terminal
 
@@ -50,9 +50,10 @@ const everyone = async config => (await Promise.all(AI_IDS.map(checkOne))).map(a
 
 if (cmd === 'open' || cmd === 'demo') {
   const { serve, readKey } = await import('../src/server.js');
-  const open = url => { if (v['no-open']) return; const [bin, args] = process.platform === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', url]] : [process.platform === 'darwin' ? 'open' : 'xdg-open', [url]]; spawn(bin, args, { stdio: 'ignore' }).on('error', () => {}); };
+  const open = url => { if (v['no-open'] || process.env.HUDDLE_NO_OPEN) return; const [bin, args] = process.platform === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', url]] : [process.platform === 'darwin' ? 'open' : 'xdg-open', [url]]; spawn(bin, args, { stdio: 'ignore' }).on('error', () => {}); };
   // Already running? Then just bring its page up instead of starting a second one.
-  if (cmd === 'open') {
+  const again = process.env.HUDDLE_RESTART; delete process.env.HUDDLE_RESTART;
+  if (cmd === 'open' && !again) {
     const key = readKey(home); let was = 0; try { was = Number(fs.readFileSync(path.join(home, 'port'), 'utf8')); } catch { /* never started */ }
     const at = `http://127.0.0.1:${Number(v.port) || was || 4180}`;
     const there = await fetch(`${at}/api/ping`, { method: 'POST', headers: { 'x-huddle-key': key }, signal: AbortSignal.timeout(1500) }).then(r => r.ok, () => false);
@@ -61,14 +62,22 @@ if (cmd === 'open' || cmd === 'demo') {
   const s = await serve({ home, folder, port: Number(v.port) || 4180, demo: cmd === 'demo' });
   console.log(`\n  Huddle is running. Use it in your browser:\n  ${s.url}\n\n  Keep this window open while you use it. Press Ctrl+C to stop.\n`);
   if (cmd === 'open') fs.writeFileSync(path.join(home, 'port'), new URL(s.url).port);
-  open(s.url);
-  if (process.platform === 'win32' && cmd === 'open' && !process.env.CI) { const { register, keepFresh } = await import('../src/link.js'); register(home).then(() => keepFresh(home)).catch(() => {}); }
-  process.on('SIGINT', () => { s.stop(); setTimeout(() => process.exit(0), 400); });
+  if (!again) open(s.url);
+  let child = null;
+  process.on('SIGINT', () => { if (child) return; s.stop(); setTimeout(() => process.exit(0), 400); });
+  // Get it once: Huddle keeps its own copy, adds an icon, and updates itself. Not when run from its own source code.
+  const { isCheckout, register, update, appBin } = await import('../src/link.js');
+  if (cmd === 'open' && !isCheckout) {
+    // The update is already on disk, so this only closes this version and starts the new one in the same window.
+    const restart = () => s.stop(() => { child = spawn(process.execPath, [appBin(home), ...process.argv.slice(2)], { stdio: 'inherit', env: { ...process.env, HUDDLE_RESTART: '1' } }); child.on('error', () => process.exit(1)); child.on('exit', c => process.exit(c ?? 0)); });
+    const look = () => update(home, () => s.updated(restart)).then(() => register(home)).catch(() => {});
+    register(home).catch(() => {}).then(look); setInterval(look, 3 * 36e5).unref();
+  }
 } else if (cmd === 'check') {
   for (const a of await everyone(new Config(home)))
     console.log(`${a.name.padEnd(12)} ${!a.installed ? 'not installed. Run huddle and press Connect an AI' : a.signedIn === false ? 'installed, not signed in. Run huddle and press Connect an AI' : !a.connected ? 'ready, not connected. Connect it in the dashboard' : a.signedIn ? 'connected' : 'connected (could not confirm sign-in)'}`);
 } else if (cmd === 'unlink') {
-  const { unregister } = await import('../src/link.js'); await unregister(); fs.rmSync(path.join(home, 'app'), { recursive: true, force: true }); console.log('The Open Huddle link is removed.');
+  const { unregister } = await import('../src/link.js'); await unregister(home); fs.rmSync(path.join(home, 'app'), { recursive: true, force: true }); console.log('The Huddle icon, link and saved copy are removed.');
 } else if (cmd === 'add' || cmd === 'remove') {
   const c = new Config(home);
   try {

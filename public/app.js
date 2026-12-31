@@ -31,7 +31,7 @@ const sum = u => (u ? u.input - u.cached + u.output : 0);
 const clock = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`; };
 
 async function call(name, body = {}) {
-  let r; try { r = await fetch(`/api/${name}`, { method: 'POST', headers: { 'x-huddle-key': key }, body: JSON.stringify(body) }); } catch { throw new Error('Huddle is closed. Start it again in your terminal.'); }
+  let r; try { r = await fetch(`/api/${name}`, { method: 'POST', headers: { 'x-huddle-key': key }, body: JSON.stringify(body) }); } catch { throw new Error('Huddle is closed. Open it again from its desktop icon.'); }
   const j = await r.json(); if (!r.ok) throw new Error(j.error); return j;
 }
 const problem = t => { $('problem').textContent = t; };
@@ -203,7 +203,7 @@ async function drawPast() {
   box(h('div', { className: 'top' }, h('h2', {}, 'Past tasks'), closer()), h('div', { className: 'list past' }, list.map(t => h('button', { type: 'button', title: t.folder, onclick: async () => { try { await call('open', { id: t.id }); $('box').close(); setTimeout(() => $('res')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 400); } catch (e) { bad.textContent = e.message; } } },
     h('b', {}, t.task), h('span', {}, `${when(t.started)}. ${busy() && S.run.id === t.id ? 'Working on it' : ENDED[t.status] || 'Stopped'}${t.files ? `, ${t.files} ${t.files === 1 ? 'file' : 'files'}` : ''}`)))), h('p', { className: 'soft small' }, 'Huddle keeps your last 30.'), bad);
 }
-$('past').onclick = drawPast; $('connect').onclick = drawConnect; $('browse').onclick = () => drawFolders(folder); $('more').onclick = drawOptions;
+$('past').onclick = drawPast; $('update').onclick = e => { e.target.textContent = 'Updating…'; call('update').catch(x => { e.target.textContent = 'Update'; problem(x.message); }); }; $('connect').onclick = drawConnect; $('browse').onclick = () => drawFolders(folder); $('more').onclick = drawOptions;
 document.querySelector(`[name=mode][value=${HELP[P.mode] ? P.mode : 'auto'}]`).checked = true; P.mode = HELP[P.mode] ? P.mode : 'auto'; P.access = 'edit';
 $('modes').onchange = e => { P.mode = e.target.value; keep(); ink(); draw(); };
 $('task').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !busy()) $('ask').requestSubmit(); };
@@ -220,7 +220,9 @@ $('box').onclick = e => { if (e.target === $('box')) $('box').close(); };
 new ResizeObserver(() => ink(true)).observe($('modes')); document.fonts?.ready.then(() => ink(true));
 
 function draw() {
-  $('demo').hidden = !S.demo; $('past').hidden = !S.past;
+  $('demo').hidden = !S.demo; $('past').hidden = !S.past; $('update').hidden = !S.update || busy();
+  // Huddle was started again, maybe as a newer version, so load the page that belongs to it.
+  if (draw.boot && draw.boot !== S.boot) return location.reload(); draw.boot = S.boot;
   if (firstFolder && S.folder) { setFolder(P.from === S.folder && P.folder ? P.folder : S.folder); P.from = S.folder; keep(); firstFolder = false; drawRun.first = !!S.run?.ended; }
   drawBoxes(); drawRun();
   // Keep the connect window up to date while something installs or signs in.
@@ -230,7 +232,7 @@ async function listen() {
   for (;;) {
     try {
       const r = await fetch('/api/live', { headers: { 'x-huddle-key': key } });
-      if (r.status === 401) { $('offline').textContent = 'Open Huddle from its terminal window or the website once, and this page will work again.'; $('offline').hidden = false; return; }
+      if (r.status === 401) { $('offline').textContent = 'Open Huddle from its desktop icon once, and this page will work again.'; $('offline').hidden = false; return; }
       $('offline').hidden = true;
       const read = r.body.pipeThrough(new TextDecoderStream()).getReader(); let buf = '';
       for (;;) { const { value, done } = await read.read(); if (done) break; buf += value; const parts = buf.split('\n\n'); buf = parts.pop(); if (parts.length) { S = JSON.parse(parts.at(-1).slice(6)); draw(); } }

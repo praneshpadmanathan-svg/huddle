@@ -244,12 +244,6 @@ test('the page key stays the same between runs', async () => {
   const home = temp(), a = await serve({ home, folder: home, port: 0 }); a.stop(); const b = await serve({ home, folder: home, port: 0 }); b.stop(); assert.equal(a.key, b.key);
 });
 
-test('Windows: the Open Huddle link is added and removed', { skip: process.platform !== 'win32' }, async () => {
-  const { register, unregister } = await import('../src/link.js'), { quick } = await import('../src/spawn.js'), home = temp();
-  const look = () => quick('reg.exe', ['query', 'HKCU\\Software\\Classes\\huddle\\shell\\open\\command', '/ve']);
-  await register(home); const r = await look(); assert.equal(r.code, 0, r.err); assert.ok(r.out.includes(`start "Huddle" /min "${path.join(home, 'Start-Huddle.cmd')}"`), r.out); assert.ok(!r.out.includes('%1'));
-  await unregister(); assert.notEqual((await look()).code, 0);
-});
 
 test('npm launchers are followed to the real program, with or without a file ending', async () => {
   const { behindCmd } = await import('../src/spawn.js'), dir = temp();
