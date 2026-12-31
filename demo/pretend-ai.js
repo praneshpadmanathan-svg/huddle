@@ -5,13 +5,13 @@ import fs from 'node:fs';
 const ai = process.env.HUDDLE_FAKE_AI || 'claude', args = process.argv.slice(2), speed = Number(process.env.HUDDLE_FAKE_SPEED ?? 1);
 const wait = s => new Promise(r => setTimeout(r, s * 1000 * speed));
 const put = o => process.stdout.write(JSON.stringify(o) + '\n');
-const prompt = ai === 'grok' ? fs.readFileSync('_huddle/prompt.md', 'utf8') : fs.readFileSync(0, 'utf8');
+const prompt = ai === 'grok' ? fs.readFileSync('_huddle/prompt.md', 'utf8') : ai === 'gemini' ? JSON.parse(fs.readFileSync(0, 'utf8').split('\n')[0]).message.content : fs.readFileSync(0, 'utf8');
 const model = args[args.indexOf('--model') + 1 || 1e9] || { claude: 'sonnet', codex: 'gpt-6.2-sol', gemini: 'gemini-3.5-flash', grok: 'grok-4.6' }[ai];
 const tokens = [9000 + prompt.length * 7, 1400 + prompt.length % 900], cached = Math.round(tokens[0] * 0.6);
 
-const say = t => put({ claude: { type: 'assistant', message: { content: [{ type: 'text', text: t }] } }, codex: { type: 'item.completed', item: { type: 'agent_message', text: t } }, gemini: { type: 'message', role: 'assistant', content: t + '\n', delta: true }, grok: { type: 'text', data: t + '\n' } }[ai]);
+const say = t => put({ claude: { type: 'assistant', message: { content: [{ type: 'text', text: t }] } }, codex: { type: 'item.completed', item: { type: 'agent_message', text: t } }, gemini: { event: 'step_update', step_update: { state: 'ACTIVE', step_type: 'agent_response', text_delta: t + '\n' } }, grok: { type: 'text', data: t + '\n' } }[ai]);
 const edit = (file, text) => {
-  put({ claude: { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Write', input: { file_path: file } }] } }, codex: { type: 'item.completed', item: { type: 'file_change', changes: [{ path: file, kind: 'add' }] } }, gemini: { type: 'tool_use', tool_name: 'write_file', parameters: { file_path: file } }, grok: { type: 'tool_call', toolName: 'write_file', rawInput: { path: file } } }[ai]);
+  put({ claude: { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Write', input: { file_path: file } }] } }, codex: { type: 'item.completed', item: { type: 'file_change', changes: [{ path: file, kind: 'add' }] } }, gemini: { event: 'step_update', step_update: { state: 'ACTIVE', step_type: 'tool', tool_name: 'write_file', tool_info: { args: { file_path: file } } } }, grok: { type: 'tool_call', toolName: 'write_file', rawInput: { path: file } } }[ai]);
   fs.writeFileSync(file, text);
 };
 const note = t => fs.appendFileSync('_huddle/notes.md', `- ${t}\n`);
@@ -19,10 +19,10 @@ const end = t => {
   if (t) say(t);
   if (ai === 'claude') { put({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.34, resetsAt: Math.floor(Date.now() / 1000) + 9000 } }); put({ type: 'result', subtype: 'success', is_error: false, result: t, modelUsage: { [model]: { inputTokens: tokens[0] - cached, cacheReadInputTokens: cached, cacheCreationInputTokens: 0, outputTokens: tokens[1], costUSD: 0.04 } } }); }
   if (ai === 'codex') put({ type: 'turn.completed', usage: { input_tokens: tokens[0], cached_input_tokens: cached, output_tokens: tokens[1] } });
-  if (ai === 'gemini') put({ type: 'result', status: 'success', stats: { models: { [model]: { input_tokens: tokens[0], cached, output_tokens: tokens[1] } } } });
+  if (ai === 'gemini') put({ event: 'result', result: { status: 'SUCCESS', response: t, usage: { input_tokens: tokens[0], output_tokens: tokens[1], thinking_tokens: 0, cache_read_tokens: cached } } });
   if (ai === 'grok') put({ type: 'end', stopReason: 'end_turn', modelUsage: { [model]: { inputTokens: tokens[0] - cached, cacheReadInputTokens: cached, outputTokens: tokens[1] } } });
 };
-const die = m => { if (ai === 'claude') put({ type: 'result', is_error: true, result: m }); else if (ai === 'codex') put({ type: 'turn.failed', error: { message: m } }); else if (ai === 'gemini') put({ type: 'result', status: 'error', error: { message: m }, stats: {} }); else put({ type: 'error', message: m }); process.exit(1); };
+const die = m => { if (ai === 'claude') put({ type: 'result', is_error: true, result: m }); else if (ai === 'codex') put({ type: 'turn.failed', error: { message: m } }); else if (ai === 'gemini') put({ event: 'result', result: { status: 'ERROR', error: m } }); else put({ type: 'error', message: m }); process.exit(1); };
 
 if ((process.env.HUDDLE_FAKE_LIMIT || '').split(',').includes(ai)) die('You have hit your usage limit');
 const json = o => end('```json\n' + JSON.stringify(o) + '\n```');

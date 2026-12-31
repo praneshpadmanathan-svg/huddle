@@ -8,47 +8,41 @@ Give one task to all your AIs. They split it up, work at the same time, tell eac
 
 Connect as many AIs as you like. Huddle runs on your computer and uses the apps and logins you already have, so there are no extra API keys to set up.
 
-## Use it in your browser
+## Use your own plans
 
-Open the website and press **Connect an AI**. You can sign in once with [OpenRouter](https://openrouter.ai), which covers Claude, ChatGPT, Gemini, Grok, DeepSeek and more, or add your own key for each. When it finishes, open the result on the page or download it.
+Huddle runs in a terminal and you use it in your browser. It works with the plans you already have, with no API keys.
 
-The browser version uses pay-as-you-go credit, or OpenRouter's free models. It can't use your monthly ChatGPT or Claude plan. The computer version below can. It also can't run commands or test the code it writes.
+**Windows:** download [Start-Huddle.cmd](https://huddle-zeta-nine.vercel.app/Start-Huddle.cmd) and open it. It installs Node.js and Git if they are missing.
 
-Keys are saved only in your browser. Claude, Gemini and OpenRouter are called straight from the page. ChatGPT and Grok keys pass through `api/relay.js` on the site's server, which doesn't store or log them.
-
-To host your own copy, import this repo in Vercel. There is nothing to set up.
-
-## Use it on your computer
-
-You need [Node.js](https://nodejs.org) 20 or newer and [Git](https://git-scm.com).
+**Any computer** with [Node.js](https://nodejs.org) 20 or newer and [Git](https://git-scm.com): open a terminal in your project folder and run
 
 ```
-npx github:praneshpadmanathan-svg/huddle demo
+npx --yes github:praneshpadmanathan-svg/huddle
 ```
 
-The demo uses pretend AIs, so it's free and needs no login. To use it for real, open a terminal in your project folder and run:
+Your browser opens. Press **Connect an AI**, then **Set up** next to each one. Huddle installs that company's own app and opens its sign-in page.
 
-```
-npx github:praneshpadmanathan-svg/huddle
-```
-
-If you downloaded the ZIP instead, unzip it and run `node bin/huddle.js` in that folder.
-
-## Connect your AIs
-
-| AI | Install | Sign in |
+| AI | App it uses | Plan |
 |---|---|---|
-| Claude | `npm install -g @anthropic-ai/claude-code` | `claude` |
-| ChatGPT (Codex) | `npm install -g @openai/codex` | `codex login` |
-| Gemini | `npm install -g @google/gemini-cli` | `gemini` |
-| Grok | `npm install -g @xai-official/grok` | `grok login` |
-| OpenCode, for DeepSeek, Kimi, Qwen, Copilot, OpenRouter, local models and more | `npm install -g opencode-ai` | `opencode auth login` |
+| Claude | Claude Code | A paid Claude plan |
+| ChatGPT | Codex | Any ChatGPT plan |
+| Gemini | Antigravity CLI | A Google account, free or paid |
+| Grok | Grok Build | A Grok or X plan. Free has a small limit |
+| OpenCode, for DeepSeek, Kimi, Qwen, Copilot, local models and more | OpenCode | Your own keys or logins |
 
-Any other AI that runs in a terminal can be added in the dashboard, or like this:
+Any other AI that runs in a terminal can be added in the same window, or like this:
 
 ```
 huddle add Aider "aider --yes --message-file {prompt_file}"
 ```
+
+To see it work first, add `demo` to the end of the command. The demo uses pretend AIs and needs no login.
+
+## Or use the website
+
+[huddle-zeta-nine.vercel.app](https://huddle-zeta-nine.vercel.app) needs nothing installed, but it can't use your plans. It takes pay-as-you-go credit or OpenRouter's free models. Sign in with [OpenRouter](https://openrouter.ai) for all of them, or add your own keys. It can't run commands or test the code it writes.
+
+Keys are saved only in your browser. Claude, Gemini and OpenRouter are called straight from the page. ChatGPT and Grok keys pass through `api/relay.js` on the site's server, which doesn't store or log them. To host your own copy, import this repo in Vercel.
 
 ## How many AIs work on it
 

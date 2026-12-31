@@ -37,6 +37,7 @@ if (cmd === 'demo') {
   process.env.HUDDLE_FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'demo', 'pretend-ai.js');
 }
 fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+if (v.folder) fs.mkdirSync(folder, { recursive: true });
 
 const { AI_IDS, checkOne, PROVIDERS } = await import('../src/providers.js');
 const { Config } = await import('../src/config.js');
@@ -48,7 +49,7 @@ const everyone = async config => (await Promise.all(AI_IDS.map(checkOne))).map(a
 if (cmd === 'open' || cmd === 'demo') {
   const { serve } = await import('../src/server.js');
   const s = await serve({ home, folder, port: Number(v.port) || 4180, demo: cmd === 'demo' });
-  console.log(`Huddle is open at ${s.url}\nPress Ctrl+C to close it.`);
+  console.log(`\n  Huddle is running. Use it in your browser:\n  ${s.url}\n\n  Keep this window open while you use it. Press Ctrl+C to stop.\n`);
   if (!v['no-open']) {
     const [bin, args] = process.platform === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', s.url]] : [process.platform === 'darwin' ? 'open' : 'xdg-open', [s.url]];
     spawn(bin, args, { stdio: 'ignore' }).on('error', () => {});
@@ -56,7 +57,7 @@ if (cmd === 'open' || cmd === 'demo') {
   process.on('SIGINT', () => { s.stop(); setTimeout(() => process.exit(0), 400); });
 } else if (cmd === 'check') {
   for (const a of await everyone(new Config(home)))
-    console.log(`${a.name.padEnd(12)} ${!a.installed ? `not installed. Run: ${a.install}` : a.signedIn === false ? `installed, not signed in. Run: ${a.login}` : !a.connected ? 'ready, not connected. Connect it in the dashboard' : a.signedIn ? 'connected' : 'connected (could not confirm sign-in)'}`);
+    console.log(`${a.name.padEnd(12)} ${!a.installed ? 'not installed. Run huddle and press Connect an AI' : a.signedIn === false ? 'installed, not signed in. Run huddle and press Connect an AI' : !a.connected ? 'ready, not connected. Connect it in the dashboard' : a.signedIn ? 'connected' : 'connected (could not confirm sign-in)'}`);
 } else if (cmd === 'add' || cmd === 'remove') {
   const c = new Config(home);
   try {

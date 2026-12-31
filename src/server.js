@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { Config } from './config.js';
 import { AI_IDS, checkOne, readLimits } from './providers.js';
 import { Run, readOptions } from './engine.js';
+import { install, login } from './setup.js';
 import { Usage } from './usage.js';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -15,10 +16,10 @@ for (const f of fs.readdirSync(path.join(PUBLIC, 'logos'))) FILES[`/logos/${f}`]
 
 export async function serve({ home, folder, port = 4180, demo = false }) {
   const config = new Config(home);
-  const key = crypto.randomBytes(24).toString('hex'), usage = new Usage(home), listeners = new Set();
-  let ais = AI_IDS.map(id => ({ id, checking: true })), run = null, queued = false;
+  const key = crypto.randomBytes(24).toString('hex'), usage = new Usage(home), listeners = new Set(), watching = {};
+  let ais = AI_IDS.map(id => ({ id, checking: true })), run = null, queued = false; const setup = {};
 
-  const snapshot = () => JSON.stringify({ demo, folder, ais, run: run?.view() || null, usage: usage.summary(run?.id) });
+  const snapshot = () => JSON.stringify({ demo, folder, ais: ais.map(a => ({ ...a, ...setup[a.id] })), run: run?.view() || null, usage: usage.summary(run?.id) });
   const push = () => { if (queued) return; queued = true; setTimeout(() => { queued = false; const s = `data: ${snapshot()}\n\n`; for (const r of listeners) r.write(s); }, 200); };
   const limits = id => readLimits(id).then(l => { l.forEach(x => usage.setLimit(id, x)); push(); }).catch(() => {});
   const check = async () => { ais = (await Promise.all(AI_IDS.map(checkOne))).map(a => config.mark(a)); push(); ais.filter(a => a.connected).forEach(a => limits(a.id)); return ais; };
@@ -37,6 +38,24 @@ export async function serve({ home, folder, port = 4180, demo = false }) {
     'POST /api/connect': async b => { config.connect(b.id, b.on); ais = ais.map(a => config.mark(a)); if (b.on) limits(b.id); push(); return {}; },
     'POST /api/add': async b => { if (demo) throw new Error('This is the demo. Start Huddle normally to add your own.'); config.add(b); await check(); return {}; },
     'POST /api/remove': async b => { if (active()) throw new Error('Wait for the task to finish first.'); config.remove(b.id); ais = ais.filter(a => a.id !== b.id); push(); return {}; },
+    // Install, then sign in, then watch until the sign-in is finished.
+    'POST /api/setup': async b => {
+      const a = ais.find(x => x.id === b.id); if (demo) throw new Error('This is the demo. Start Huddle normally to use your plans.');
+      if (!a?.setsUp) throw new Error('Huddle can\'t set this one up.'); if (setup[a.id]?.step === 'install') return {};
+      const say = (step, bad = '') => { setup[a.id] = { step, bad }; push(); }, ticket = {}; watching[a.id] = ticket;
+      const again = async () => { const n = config.mark(await checkOne(a.id)); ais = ais.map(x => (x.id === a.id ? n : x)); return n; };
+      (async () => {
+        let now = await again();
+        if (!now.installed) { say('install'); await install(a.id); now = await again(); }
+        if (now.signedIn !== true) {
+          say('login'); await login(a.id, home);
+          for (let i = 0; i < 200 && now.signedIn !== true; i++) { await new Promise(r => setTimeout(r, 3000)); if (watching[a.id] !== ticket) return; now = await again(); }
+          if (now.signedIn !== true) throw new Error('The sign-in wasn\'t finished. Try again.');
+        }
+        config.connect(a.id, true); await again(); say(''); limits(a.id);
+      })().catch(e => { if (watching[a.id] === ticket) say('', e.message); });
+      return {};
+    },
     'POST /api/stop': async () => { run?.stop(); return {}; },
     'POST /api/apply': async () => { if (!run) throw new Error('There is nothing to apply.'); return run.apply(); },
     'POST /api/undo': async () => { if (!run) throw new Error('There is nothing to undo.'); return run.undo(); },

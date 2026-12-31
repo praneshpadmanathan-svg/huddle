@@ -188,3 +188,27 @@ test('OpenCode output is read, step by step', () => {
   for (const e of [{ type: 'text', part: { text: 'hi' } }, ...[1, 2].map(() => ({ type: 'step_finish', part: { tokens: { input: 10, output: 5, reasoning: 1, cache: { read: 20, write: 0 } }, cost: 0.01 } }))]) PROVIDERS.opencode.parse(e, s);
   assert.deepEqual(s.usage[0], { model: 'x/y', input: 60, cached: 40, output: 12, cost: 0.02 }); assert.ok(s.done);
 });
+
+test('Gemini through Antigravity: input, output and errors', () => {
+  const g = PROVIDERS.gemini, s = { usage: [], say() {}, model: '' };
+  assert.deepEqual(JSON.parse(g.input('a\n"b"')), { event: 'user', message: { content: 'a\n"b"' } });
+  for (const e of [{ event: 'init', init: {} }, { event: 'step_update', step_update: { step_type: 'agent_response', text_delta: 'he' } }, { event: 'result', result: { status: 'SUCCESS', response: 'hello', usage: { input_tokens: 9, output_tokens: 2, thinking_tokens: 1, cache_read_tokens: 4 } } }]) g.parse(e, s);
+  assert.equal(s.text, 'hello'); assert.deepEqual([s.usage[0].input, s.usage[0].cached, s.usage[0].output], [9, 4, 3]);
+  const bad = { usage: [], say() {} }; g.parse({ event: 'result', result: { status: 'ERROR', error: 'quota exceeded' } }, bad); assert.ok(isLimit(bad.error));
+  assert.ok(!g.args({ access: 'edit' }).join(' ').includes('dangerously'));
+});
+
+test('plans are used, not keys left in the environment', async () => {
+  const { planEnv } = await import('../src/providers.js');
+  process.env.ANTHROPIC_API_KEY = 'x'; process.env.OPENAI_API_KEY = 'x';
+  try { const e = planEnv(); assert.ok(!('ANTHROPIC_API_KEY' in e) && !('OPENAI_API_KEY' in e)); assert.ok(Object.keys(e).some(k => k.toUpperCase() === 'PATH')); } finally { delete process.env.ANTHROPIC_API_KEY; delete process.env.OPENAI_API_KEY; }
+});
+
+test('the sign-in window runs, even with awkward folder names', async () => {
+  const { loginScript } = await import('../src/setup.js'), { execFileSync } = await import('node:child_process');
+  const win = process.platform === 'win32', dir = path.join(temp(), "it's 100% ok"); fs.mkdirSync(dir);
+  const bin = path.join(dir, win ? 'ai.cmd' : 'ai'), file = path.join(dir, win ? 'go.cmd' : 'go.command');
+  fs.writeFileSync(bin, win ? '@echo got %*\r\n' : '#!/bin/bash\necho got "$@"\n', { mode: 0o755 }); fs.writeFileSync(file, loginScript('Claude', bin, ['auth', 'login']), { mode: 0o755 });
+  const out = win ? execFileSync('cmd.exe', ['/d', '/s', '/c', `""${file.replaceAll('%', '%%')}""`], { input: '\r\n', encoding: 'utf8', windowsVerbatimArguments: true }) : execFileSync(file, { input: '\n', encoding: 'utf8' });
+  assert.match(out, /got auth login/);
+});

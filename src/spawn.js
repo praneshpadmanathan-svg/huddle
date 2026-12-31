@@ -5,7 +5,7 @@ import path from 'node:path';
 
 const WIN = process.platform === 'win32';
 
-export function which(name, env = process.env) {
+export function which(name, env = process.env) { // The first match on PATH
   const exts = WIN ? ['.exe', '.cmd', '.bat'] : [''];
   const key = Object.keys(env).find(k => k.toUpperCase() === 'PATH') || 'PATH';
   for (const dir of (env[key] || '').split(path.delimiter).filter(Boolean))

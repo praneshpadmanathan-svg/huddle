@@ -5,6 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { which, start, killTree, quick } from './spawn.js';
 
+// The point is to use the person's plans. An API key left in the environment would be billed instead, so it is hidden from these apps.
+const KEYS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'XAI_API_KEY'];
+export const planEnv = () => { const e = { ...process.env }; if (!process.env.HUDDLE_USE_KEYS) for (const k of Object.keys(e)) if (KEYS.includes(k.toUpperCase())) delete e[k]; return e; };
+
 const short = (s, n = 110) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 const base = p => String(p || '').split(/[\\/]/).slice(-2).join('/');
 const toolText = (name, a = {}) => {
@@ -20,7 +24,7 @@ const WINDOW = { five_hour: '5-hour limit', seven_day: 'Weekly limit', seven_day
 
 export const PROVIDERS = {
   claude: {
-    name: 'Claude', app: 'Claude Code', bin: 'claude', pkg: '@anthropic-ai/claude-code', login: 'claude',
+    name: 'Claude', app: 'Claude Code', bin: 'claude', pkg: '@anthropic-ai/claude-code', login: ['auth', 'login'], planNote: 'Uses your Claude plan. Needs a paid one',
     efforts: ['low', 'medium', 'high', 'max'],
     models: [['haiku', 'fastest and lightest'], ['sonnet', 'everyday work'], ['opus', 'hard problems'], ['fable', 'hardest problems, uses the most']],
     args({ model, effort, access }) {
@@ -48,11 +52,11 @@ export const PROVIDERS = {
         s.done = true;
       }
     },
-    async signedIn(bin) { const r = await quick(bin, ['auth', 'status']); try { return JSON.parse(r.out).loggedIn; } catch { return null; } },
+    async signedIn(bin) { const r = await quick(bin, ['auth', 'status'], { env: planEnv() }); try { return JSON.parse(r.out).loggedIn; } catch { return null; } },
   },
 
   codex: {
-    name: 'ChatGPT', app: 'Codex', bin: 'codex', pkg: '@openai/codex', login: 'codex login',
+    name: 'ChatGPT', app: 'Codex', bin: 'codex', pkg: '@openai/codex', login: ['login'], planNote: 'Uses your ChatGPT plan, free or paid',
     efforts: ['low', 'medium', 'high', 'xhigh'],
     models: [],
     args({ model, effort, access }) {
@@ -73,7 +77,7 @@ export const PROVIDERS = {
       if (e.type === 'turn.failed') s.error = e.error?.message || 'The turn failed';
       if (e.type === 'error') s.lastError = e.message;
     },
-    async signedIn(bin) { return (await quick(bin, ['login', 'status'])).code === 0; },
+    async signedIn(bin) { return (await quick(bin, ['login', 'status'], { env: planEnv() })).code === 0; },
     async listModels(bin) {
       const r = await quick(bin, ['debug', 'models']);
       try { return JSON.parse(r.out).models.filter(m => m.visibility === 'list').map(m => [m.slug, m.description || '']); } catch { return []; }
@@ -82,7 +86,7 @@ export const PROVIDERS = {
     limits(bin) {
       return new Promise(resolve => {
         let child, buf = '';
-        try { child = start(bin, ['app-server']); } catch { return resolve([]); }
+        try { child = start(bin, ['app-server'], { env: planEnv() }); } catch { return resolve([]); }
         const end = v => { clearTimeout(t); killTree(child); resolve(v); };
         const t = setTimeout(() => end([]), 12000);
         const send = m => child.stdin.write(JSON.stringify(m) + '\n');
@@ -107,35 +111,37 @@ export const PROVIDERS = {
     },
   },
 
+  // Google moved its plans from Gemini CLI to Antigravity CLI (agy) in June 2026.
   gemini: {
-    name: 'Gemini', app: 'Gemini CLI', bin: 'gemini', pkg: '@google/gemini-cli', login: 'gemini',
-    efforts: [],
-    models: [['gemini-2.5-pro', 'harder work'], ['gemini-3.5-flash', 'fast everyday work'], ['gemini-3.1-flash-lite', 'lightest']],
-    args({ model, access }) {
-      const a = ['--output-format', 'stream-json', '--skip-trust', '--approval-mode', { read: 'plan', edit: 'auto_edit', run: 'yolo' }[access]];
+    name: 'Gemini', app: 'Antigravity CLI', bin: 'agy', script: { win: 'irm https://antigravity.google/cli/install.ps1 | iex', unix: 'curl -fsSL https://antigravity.google/cli/install.sh | bash' }, login: ['login'],
+    planNote: 'Uses your Google account, free or paid',
+    efforts: ['low', 'medium', 'high'],
+    models: [],
+    input: prompt => JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n',
+    args({ model, effort, access }) {
+      const a = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--mode', access === 'read' ? 'plan' : 'accept-edits'];
+      if (access === 'run') a.push('--dangerously-skip-permissions');
       if (model) a.push('--model', model);
+      if (effort) a.push('--effort', effort);
       return a;
     },
     parse(e, s) {
-      if (e.type === 'message' && e.role === 'assistant') { s.text = e.delta ? (s.text || '') + e.content : e.content; s.say(s.text.slice(-160)); }
-      if (e.type === 'tool_use') s.say(toolText(e.tool_name, e.parameters));
-      if (e.type === 'error') s.lastError = e.message;
-      if (e.type === 'result') {
-        if (e.status === 'error') s.error = e.error?.message || 'Gemini stopped with an error';
-        s.usage = Object.entries(e.stats?.models || {}).map(([k, u]) => row(k, u.input_tokens, u.cached, u.output_tokens));
+      const u = e.step_update, r = e.result;
+      if (u?.text_delta) { s.live = (s.live || '') + u.text_delta; s.say(s.live.slice(-160)); }
+      if (u?.step_type === 'tool' && u.state === 'ACTIVE') s.say(toolText(u.tool_name || 'a tool', u.tool_info?.args || u.tool_info || {}));
+      if (r) {
+        s.text = r.response || s.live || '';
+        if (r.status && r.status !== 'SUCCESS') s.error = (typeof r.error === 'string' ? r.error : r.error?.message) || `Gemini stopped (${r.status.toLowerCase()})`;
+        const t = r.usage; if (t) s.usage = [row(s.model || 'default', t.input_tokens, t.cache_read_tokens, (t.output_tokens || 0) + (t.thinking_tokens || 0))];
         s.done = true;
       }
     },
-    async signedIn() {
-      const e = process.env, d = path.join(os.homedir(), '.gemini');
-      if (e.GEMINI_API_KEY || e.GOOGLE_API_KEY || e.GOOGLE_GENAI_USE_VERTEXAI) return true;
-      if (fs.existsSync(path.join(d, 'oauth_creds.json'))) return true;
-      try { return /"selectedType"/.test(fs.readFileSync(path.join(d, 'settings.json'), 'utf8')) ? null : false; } catch { return false; }
-    },
+    async signedIn(bin) { return (await quick(bin, ['login', '--status'], { env: planEnv() })).code === 0; },
+    async listModels(bin) { const r = await quick(bin, ['models'], { env: planEnv() }); return r.out.split('\n').map(l => l.trim().split(/\s+/).find(w => /^[a-z]+-[\w.-]*\d[\w.-]*$/i.test(w))).filter(Boolean).map(m => [m, '']); },
   },
 
   grok: {
-    name: 'Grok', app: 'Grok Build', bin: 'grok', pkg: '@xai-official/grok', login: 'grok login',
+    name: 'Grok', app: 'Grok Build', bin: 'grok', pkg: '@xai-official/grok', login: ['login', '--oauth'], planNote: 'Uses your Grok or X plan. Free has a small limit',
     efforts: ['low', 'medium', 'high'],
     models: [['grok-4.6', 'main model'], ['grok-4.5', 'previous model']],
     promptFile: '_huddle/prompt.md',
@@ -157,12 +163,12 @@ export const PROVIDERS = {
         s.done = true;
       }
     },
-    async signedIn(bin) { const r = await quick(bin, ['models']); return r.code === -1 ? null : !/not authenticated/i.test(r.out + r.err); },
+    async signedIn(bin) { const r = await quick(bin, ['models'], { env: planEnv() }); return r.code === -1 ? null : !/not authenticated/i.test(r.out + r.err); },
   },
 
   // OpenCode is the way in to most other models: DeepSeek, Kimi, Qwen, GitHub Copilot, OpenRouter, local ones through Ollama...
   opencode: {
-    name: 'OpenCode', app: 'OpenCode', bin: 'opencode', pkg: 'opencode-ai', login: 'opencode auth login', optIn: true,
+    name: 'OpenCode', app: 'OpenCode', bin: 'opencode', pkg: 'opencode-ai', login: ['auth', 'login'], optIn: true, keys: true,
     about: 'Brings in most other models: DeepSeek, Kimi, Qwen, Copilot, OpenRouter, or ones running on your own computer.',
     efforts: ['low', 'medium', 'high'],
     models: [],
@@ -191,6 +197,9 @@ export const PROVIDERS = {
 };
 
 export const AI_IDS = Object.keys(PROVIDERS);
+// Where Huddle's own installs and the official installers put things, in case this window's PATH is older than they are.
+export const APPS = path.join(process.env.HUDDLE_HOME || path.join(os.homedir(), '.huddle'), 'apps');
+const PLACES = [path.join(APPS, 'node_modules', '.bin'), path.join(os.homedir(), '.local', 'bin'), path.join(os.homedir(), '.grok', 'bin'), process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'agy', 'bin'), process.env.APPDATA && path.join(process.env.APPDATA, 'npm')].filter(Boolean);
 const PRETEND = ['claude', 'codex', 'gemini', 'grok'];
 
 // Any other command-line AI. It gets the prompt as input (or as a file, with {prompt_file}) and prints its answer.
@@ -214,12 +223,12 @@ export function customAI({ name, command }) {
 export function findBin(id) {
   if (process.env.HUDDLE_FAKE && !PROVIDERS[id].custom) return PRETEND.includes(id) ? process.env.HUDDLE_FAKE : null;
   if (PROVIDERS[id].custom) { const b = PROVIDERS[id].bin; return /[\\/]/.test(b) ? (fs.existsSync(b) ? b : null) : which(b); }
-  return process.env[`HUDDLE_${id.toUpperCase()}_BIN`] || which(PROVIDERS[id].bin);
+  return process.env[`HUDDLE_${id.toUpperCase()}_BIN`] || which(PROVIDERS[id].bin) || which(PROVIDERS[id].bin, { PATH: PLACES.join(path.delimiter) });
 }
 
 export async function checkOne(id) {
   const p = PROVIDERS[id], bin = findBin(id);
-  const info = { id, name: p.name, app: p.app, installed: !!bin, signedIn: false, models: p.models, efforts: p.efforts, about: p.about, takesModel: p.takesModel, install: p.pkg ? `npm install -g ${p.pkg}` : `Check that "${p.bin}" is installed`, login: p.login };
+  const info = { id, name: p.name, app: p.app, installed: !!bin, signedIn: false, models: p.models, efforts: p.efforts, about: p.about, planNote: p.planNote, takesModel: p.takesModel, setsUp: !!(p.pkg || p.script) };
   if (!bin) return info;
   if (process.env.HUDDLE_FAKE && !p.custom) return { ...info, signedIn: true, models: p.models.length ? p.models : [['gpt-6.2-sol', 'demo'], ['gpt-6-luna', 'demo']] };
   const [signedIn, models] = await Promise.all([p.signedIn(bin), p.listModels?.(bin)]);
@@ -244,7 +253,7 @@ export function runAI({ ai, model, effort, access, prompt, cwd, onSay = () => {}
     const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
     try {
       if (p.promptFile) { fs.mkdirSync(path.join(cwd, '_huddle'), { recursive: true }); fs.writeFileSync(path.join(cwd, p.promptFile), prompt); }
-      child = start(bin, p.args({ model, effort, access }), { cwd, input: p.promptFile ? '' : prompt, env: { ...process.env, ...p.env?.(access), ...(process.env.HUDDLE_FAKE && { HUDDLE_FAKE_AI: ai }) } });
+      child = start(bin, p.args({ model, effort, access }), { cwd, input: p.promptFile ? '' : p.input ? p.input(prompt) : prompt, env: { ...(p.custom || p.keys ? process.env : planEnv()), ...p.env?.(access), ...(process.env.HUDDLE_FAKE && { HUDDLE_FAKE_AI: ai }) } });
     } catch (e) { return finish({ ok: false, error: e.message, usage: [] }); }
     signal?.addEventListener('abort', stop);
     const line = l => { if (p.plain) { l = l.replace(/\x1b\[[0-9;]*[A-Za-z]/g, ''); s.text = (s.text + l + '\n').slice(-60000); if (l.trim()) s.say(l); s.done = true; return; } l = l.trim(); if (l[0] !== '{') { if (l) errText = (errText + '\n' + l).slice(-2000); return; } let e; try { e = JSON.parse(l); } catch { return; } try { p.parse(e, s); } catch { /* an event shape we don't know */ } };

@@ -7,6 +7,7 @@ fs.rmSync(at('dist'), { recursive: true, force: true });
 fs.cpSync(at('public'), at('dist'), { recursive: true });
 fs.cpSync(at('site'), at('dist', 'about'), { recursive: true });
 fs.copyFileSync(at('src', 'prompts.js'), at('dist', 'prompts.js'));
+fs.copyFileSync(at('web', 'Start-Huddle.cmd'), at('dist', 'Start-Huddle.cmd'));
 fs.copyFileSync(at('web', 'preview.html'), at('dist', 'preview.html'));
 const swap = (from, to, a, b) => { const s = fs.readFileSync(from, 'utf8'); if (!s.includes(a)) throw new Error(`${from} changed: ${a} is missing`); fs.writeFileSync(to, s.replaceAll(a, b)); };
 swap(at('web', 'web.js'), at('dist', 'web.js'), '../src/prompts.js', './prompts.js');

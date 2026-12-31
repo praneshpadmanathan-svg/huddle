@@ -61,7 +61,7 @@ function drawBoxes() {
   const U = S.usage, r = S.run, list = S.ais.filter(a => a.connected || U.run[a.id]);
   if (!on().some(a => a.id === P.solo)) P.solo = on()[0]?.id || '';
   for (const [id, b] of boxes) if (!list.some(a => a.id === id)) { b.el.remove(); boxes.delete(id); }
-  if (!list.length) { if (!$('none')) $('ais').replaceChildren(h('div', { id: 'none', className: 'none box' }, h('div', { className: 'cluster' }, ['claude', 'codex', 'gemini', 'grok'].map(id => tile({ id }))), h('h2', {}, 'Connect your first AI'), h('p', {}, WEB ? 'Sign in once to get them all, or use your own keys. Or watch the demo first.' : 'Huddle uses the AI apps already on your computer, with the logins you have.'), h('div', { className: 'acts', style: 'margin:0;justify-content:center' }, h('button', { type: 'button', className: 'main', onclick: () => drawConnect() }, 'Connect an AI'), WEB ? h('button', { type: 'button', className: 'quiet', onclick: startDemo }, 'Watch the demo') : null))); return; }
+  if (!list.length) { if (!$('none')) $('ais').replaceChildren(h('div', { id: 'none', className: 'none box' }, h('div', { className: 'cluster' }, ['claude', 'codex', 'gemini', 'grok'].map(id => tile({ id }))), h('h2', {}, 'Connect your first AI'), h('p', {}, WEB ? 'Use the plans you already have, or pay as you go. Or see the demo first.' : 'Press Set up, sign in, and Huddle uses the plan you already have. No keys needed.'), h('div', { className: 'acts', style: 'margin:0;justify-content:center' }, h('button', { type: 'button', className: 'main', onclick: () => drawConnect() }, 'Connect an AI'), WEB ? h('button', { type: 'button', className: 'quiet', onclick: startDemo }, 'Watch the demo') : null))); return; }
   $('none')?.remove();
   list.forEach((a, n) => {
     let b = boxes.get(a.id); if (!b) { b = makeBox(a, n); boxes.set(a.id, b); $('ais').append(b.el); }
@@ -121,7 +121,7 @@ function drawResult(r) {
     r.files.map((f, i) => h('details', {}, h('summary', {}, f.path, WEB ? h('span', { className: 'soft' }, f.changed ? 'Changed' : 'New') : h('span', { className: 'a' }, `+${f.added}`), f.removed && !WEB ? h('span', { className: 'r' }, `-${f.removed}`) : null), WEB ? h('pre', {}, f.text.slice(0, 200000)) : h('pre', {}, (chunks[i] || 'Too long to show here').split('\n').filter(l => !/^(diff|index|---|\+\+\+|new file|deleted file)/.test(l)).slice(0, 1500).map(l => h('i', { className: l[0] === '+' ? 'a' : l[0] === '-' ? 'r' : '' }, l || ' ')))))));
 }
 
-const box = (...kids) => { $('box').classList.remove('wide'); $('box').replaceChildren(...kids.flat().filter(Boolean)); if (!$('box').open) $('box').showModal(); };
+const box = (...kids) => { $('box').classList.remove('wide'); delete $('box').dataset.is; $('box').replaceChildren(...kids.flat().filter(Boolean)); if (!$('box').open) $('box').showModal(); };
 const closer = () => h('button', { type: 'button', className: 'quiet icon', 'aria-label': 'Close', onclick: () => $('box').close() }, icon('close'));
 const field = (id, label, control, small) => { control.id = id; return h('label', { className: 'f', htmlFor: id }, label, control, small ? h('small', {}, small) : null); };
 const choose = (list, value, change) => h('select', { onchange: e => change(e.target.value) }, list.map(([v, t]) => h('option', { value: v, selected: String(v) === String(value) }, t)));
@@ -159,11 +159,16 @@ function drawKeys(message = '') {
       a.can && !S.demo ? h('label', { className: 'sw', style: 'margin:0' }, h('input', { type: 'checkbox', checked: a.connected, 'aria-label': `Use ${a.name}`, onchange: e => go('connect', { id: a.id, on: e.target.checked }) }), h('i')) : null), form);
   };
   const list = S.ais.filter(a => !a.checking && (a.direct || S.openrouter));
+  const cmd = 'npx --yes github:praneshpadmanathan-svg/huddle', win = /Windows/.test(navigator.userAgent), copy = h('button', { type: 'button', className: win ? 'quiet' : 'main', onclick: async () => { try { await navigator.clipboard.writeText(cmd); copy.textContent = 'Copied'; } catch { copy.textContent = 'Select it and copy'; } } }, 'Copy');
   box(h('div', { className: 'top' }, h('h2', {}, 'Connect your AIs'), closer()), bad,
+    h('div', { className: 'one plans' }, h('div', { className: 'cluster' }, ['claude', 'codex', 'gemini', 'grok'].map(id => tile({ id }, 42))), h('h3', {}, 'Use the plans you already have'), h('p', { className: 'soft' }, 'Plans only work through each company\'s own app, so a small program has to run on your computer. You still type everything in the browser, on a page just like this one.'),
+      win ? h('a', { className: 'btn main', href: '/Start-Huddle.cmd', download: 'Start-Huddle.cmd' }, 'Download for Windows') : null,
+      h('p', { className: 'soft' }, win ? 'Open the file and Huddle opens in your browser. If Windows warns you, press More info, then Run anyway. Or paste this in a terminal:' : 'You need Node.js and Git. Paste this in a terminal and Huddle opens in your browser:'), h('div', { className: 'cmd' }, h('code', {}, cmd), copy)),
+    h('h3', { className: 'sub' }, S.openrouter ? 'OpenRouter' : 'Or stay on this page and pay as you go'),
     S.openrouter ? h('div', { className: 'one' }, h('h3', {}, 'Signed in with OpenRouter'), h('p', { className: 'soft' }, S.free ? 'Your account has no credit yet, so the free models are used. Add credit there to use the rest.' : 'Turn on the ones you want. They use your OpenRouter credit.'), h('button', { type: 'button', className: 'quiet', onclick: () => go('forget', { id: 'openrouter' }) }, 'Sign out'))
       : h('div', { className: 'one' }, h('div', { className: 'cluster' }, ['claude', 'codex', 'gemini', 'grok', 'deepseek', 'kimi', 'qwen'].map(id => tile({ id }, 42))), h('h3', {}, 'One sign-in for all of them'), h('p', { className: 'soft' }, 'OpenRouter gives you Claude, ChatGPT, Gemini, Grok, DeepSeek and more from one account. Some models are free. The rest use credit you add there.'), h('button', { type: 'button', className: 'main', onclick: e => go('signin', {}, e.currentTarget) }, 'Sign in with OpenRouter')),
     h('h3', { className: 'sub' }, S.openrouter ? 'Your AIs' : 'Or use your own keys'), list.map(row),
-    h('p', { className: 'soft', style: 'margin-top:16px' }, 'Keys are saved in this browser only. ChatGPT and Grok keys pass through this site on the way to them and are not kept. To use your monthly plans instead of keys, ', h('a', { href: '/about#get' }, 'get the computer version'), '.'));
+    h('p', { className: 'soft', style: 'margin-top:16px' }, 'Keys are saved in this browser only. ChatGPT and Grok keys pass through this site on the way to them and are not kept.'));
 }
 const pageOf = r => { const l = r.files.filter(f => /\.html?$/i.test(f.path)); return (l.find(f => /^index\.html?$/i.test(f.path)) || l[0]).path; };
 const texts = r => Object.fromEntries(r.files.map(f => [f.path, f.text]));
@@ -188,14 +193,15 @@ function drawConnect() {
   const go = (name, body) => call(name, body).then(() => setTimeout(() => $('box').open && drawConnect(), 350)).catch(e => { bad.textContent = e.message; });
   const an = h('input', { autocomplete: 'off', placeholder: 'Aider' }), ac = h('input', { autocomplete: 'off', spellcheck: false, placeholder: 'aider --yes --message-file {prompt_file}' });
   box(h('div', { className: 'top' }, h('h2', {}, 'Connect an AI'), closer()),
-    h('p', { className: 'soft', style: 'margin-bottom:14px' }, 'As many as you like. Huddle uses the apps and logins on your computer and never sees your passwords.'),
-    S.ais.map(a => h('div', { className: 'row', c: color(a) }, tile(a, 44), h('div', {}, h('h3', {}, a.name), h('p', {}, a.can ? a.about || (a.connected ? 'Connected' : 'Ready to connect') : `${a.about ? `${a.about} ` : ''}${a.installed ? 'Sign in first. In a terminal, run:' : a.custom ? 'Not found on this computer.' : 'Install it first. In a terminal, run:'}`), a.can || a.custom ? null : h('code', {}, a.installed ? a.login : a.install)),
+    h('p', { className: 'soft', style: 'margin-bottom:14px' }, 'Set up installs that company\'s own app and opens its sign-in page. After that Huddle uses your plan. It never sees your passwords.'),
+    S.ais.map(a => h('div', { className: 'row', c: color(a) }, tile(a, 44), h('div', {}, h('h3', {}, a.name), h('p', { className: a.bad ? 'bad' : '' }, a.bad || (a.step === 'install' ? 'Installing its app. This can take a few minutes.' : a.step === 'login' ? 'Finish signing in, in the window that opened.' : a.can && a.connected ? `Connected. ${a.planNote || a.about || ''}` : a.custom && !a.can ? 'Not found on this computer.' : a.planNote || a.about || 'Ready to connect'))),
+      !a.can && a.setsUp ? h('button', { type: 'button', className: a.step === 'install' ? 'quiet' : 'main', disabled: a.step === 'install', onclick: () => go('setup', { id: a.id }) }, a.step === 'install' ? 'Installing…' : a.step === 'login' ? 'Open it again' : a.installed ? 'Sign in' : 'Set up') : null,
       a.custom ? h('button', { type: 'button', className: 'quiet', onclick: () => go('remove', { id: a.id }) }, 'Remove') : null,
       a.can ? h('label', { className: 'sw', style: 'margin:0' }, h('input', { type: 'checkbox', checked: a.connected, 'aria-label': `Connect ${a.name}`, onchange: e => go('connect', { id: a.id, on: e.target.checked }) }), h('i')) : null)),
     h('button', { type: 'button', className: 'quiet', style: 'margin:6px 0 20px', onclick: e => { e.target.textContent = 'Looking…'; go('check'); } }, 'Look again'),
     h('details', {}, h('summary', {}, h('h3', {}, 'Add any other AI')), h('form', { onsubmit: e => { e.preventDefault(); go('add', { name: an.value, command: ac.value }); } },
       h('p', { className: 'soft' }, "For an AI that runs in a terminal. Huddle sends it the task as input. If it needs a file instead, write {prompt_file} where the file goes. Huddle can't limit what an AI you add here is allowed to do."),
-      field('addname', 'Name', an), field('addcmd', 'Command', ac), h('button', { className: 'main', style: 'margin:18px 0 8px' }, 'Add'))), bad);
+      field('addname', 'Name', an), field('addcmd', 'Command', ac), h('button', { className: 'main', style: 'margin:18px 0 8px' }, 'Add'))), bad); $('box').dataset.is = 'connect';
 }
 const setFolder = f => { folder = f; $('foldername').textContent = f ? f.split(/[\\/]/).filter(Boolean).at(-1) || f : 'Pick a folder'; $('browse').title = f; };
 async function drawFolders(at) {
@@ -223,6 +229,8 @@ function draw() {
   $('demo').hidden = !S.demo; if (WEB) $('leave').hidden = !S.demo;
   if (firstFolder && S.folder) { setFolder(S.folder); firstFolder = false; drawRun.first = !!S.run?.ended; }
   drawBoxes(); drawRun();
+  // Keep the connect window up to date while something installs or signs in.
+  const step = S.ais.map(a => `${a.id}${a.step || ''}${a.bad || ''}${a.connected}`).join(); if (step !== draw.step) { if (!WEB && draw.step && $('box').open && $('box').dataset.is === 'connect') drawConnect(); draw.step = step; }
 }
 async function listen() {
   for (;;) {
