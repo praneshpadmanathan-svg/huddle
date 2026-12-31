@@ -1,3 +1,5 @@
+﻿> **Prototype — unverified.** This snapshot has not been validated on Windows or with real AI providers. Improvements are in progress.
+
 # Huddle
 
 Give one task to all your AIs. They split it up, work at the same time, tell each other what matters, and hand you one finished result.
