@@ -209,6 +209,6 @@ test('the sign-in window runs, even with awkward folder names', async () => {
   const win = process.platform === 'win32', dir = path.join(temp(), "it's 100% ok"); fs.mkdirSync(dir);
   const bin = path.join(dir, win ? 'ai.cmd' : 'ai'), file = path.join(dir, win ? 'go.cmd' : 'go.command');
   fs.writeFileSync(bin, win ? '@echo got %*\r\n' : '#!/bin/bash\necho got "$@"\n', { mode: 0o755 }); fs.writeFileSync(file, loginScript('Claude', bin, ['auth', 'login']), { mode: 0o755 });
-  const out = win ? execFileSync('cmd.exe', ['/d', '/s', '/c', `""${file.replaceAll('%', '%%')}""`], { input: '\r\n', encoding: 'utf8', windowsVerbatimArguments: true }) : execFileSync(file, { input: '\n', encoding: 'utf8' });
+  const out = win ? execFileSync('cmd.exe', ['/d', '/s', '/c', `""${file}""`], { input: '\r\n', encoding: 'utf8', windowsVerbatimArguments: true }) : execFileSync(file, { input: '\n', encoding: 'utf8' });
   assert.match(out, /got auth login/);
 });

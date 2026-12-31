@@ -22,7 +22,8 @@ export async function install(id) {
 
 // What the sign-in window runs. It is a visible window because some apps show a code to copy.
 export function loginScript(name, bin, args, win = WIN) {
-  if (win) { const q = s => s.replaceAll('%', '%%'); return `@echo off\r\nchcp 65001 >nul\r\ntitle Sign in to ${name}\r\necho Sign in to ${name} in the browser page that opens.\r\necho.\r\ncall "${q(bin)}" ${args.join(' ')}\r\necho.\r\necho Done. You can close this window and go back to Huddle.\r\npause >nul\r\n`; }
+  // `call` reads the line twice, so a % in a folder name has to be written four times.
+  if (win) { const q = s => s.replaceAll('%', '%%%%'); return `@echo off\r\nchcp 65001 >nul\r\ntitle Sign in to ${name}\r\necho Sign in to ${name} in the browser page that opens.\r\necho.\r\ncall "${q(bin)}" ${args.join(' ')}\r\necho.\r\necho Done. You can close this window and go back to Huddle.\r\npause >nul\r\n`; }
   const q = s => `'${s.replaceAll("'", "'\\''")}'`;
   return `#!/bin/bash\necho ${q(`Sign in to ${name} in the browser page that opens.`)}\n${q(bin)} ${args.map(q).join(' ')}\necho\necho 'Done. You can close this window and go back to Huddle.'\nread -r\n`;
 }
